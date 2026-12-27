@@ -9,7 +9,20 @@
 
 import { gtNow, calcLine, calcFuelLine, fmt, sumProducts } from './tax.js';
 
-const NO_IVA_TYPES = new Set(['FPEQ', 'NABN', 'RDON', 'RECI']);
+const NO_IVA_TYPES = new Set(['FPEQ', 'NABN', 'RDON', 'RECI', 'NEV']);
+
+export const TRANSPORT_FIELDS = {
+  carrier_id: 'IDTransportista',
+  carrier_id_type: 'TipoDocumentoIdentificacion',
+  carrier_name: 'NombreTransportista',
+  plate: 'Placa',
+  origin_address: 'DireccionProcedencia',
+  consignee_id: 'NITCUIConsignatario',
+  consignee_name: 'NombreConsignatario',
+  destination_address: 'DireccionDestino',
+  reason: 'Motivo',
+};
+
 export const ADENDA_CODE_STD = 'FRONT-263C-444B-89BA-6F87EC1330C0';
 const ADENDA_CODE_ALT = 'FRONT-67C1-4545-BA1E-AA3C115E18D6';
 const ALT_ADENDA_TYPES = new Set(['NABN', 'RDON', 'RECI']);
@@ -106,7 +119,7 @@ export function fuelExemption(items) {
  */
 export function defaultFrase(docType, afiliacion = 'GEN') {
   const afi = String(afiliacion || 'GEN').toUpperCase();
-  if (docType === 'FESP') return null;
+  if (docType === 'FESP' || docType === 'NEV') return null;
   if (docType === 'FPEQ') return ['2', '1'];
   if (docType === 'RDON') return ['4', '4'];
   if (docType === 'RECI') return ['4', '5'];
@@ -809,4 +822,20 @@ export function buildFactCombustible(taxid, sellerName, sellerAddress, buyer, it
     },
     AdditionalDocumentInfo: buildFuelAdenda(),
   };
+}
+
+/** NEV (Nota de Envío) with its TRASMER complement: goods only, no IVA, no frases. */
+export function buildNev(taxid, sellerName, sellerAddress, buyer, items, transport, {
+  afiliacion = 'GEN',
+  amountStr = '',
+  observaciones = '-',
+} = {}) {
+  const goods = items.map(item => ({ ...item, type: 'Bien' }));
+  const payload = buildFact(taxid, sellerName, sellerAddress, buyer, goods, { docType: 'NEV', afiliacion, amountStr, observaciones });
+  payload.AdditionalDocumentInfo.AdditionalInfo.unshift({
+    Code: 'TRASMER',
+    Type: 'COMPLEMENTO',
+    AditionalInfo: Object.entries(TRANSPORT_FIELDS).map(([field, name]) => ({ Name: name, Data: null, Value: String(transport[field]) })),
+  });
+  return payload;
 }

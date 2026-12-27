@@ -1,0 +1,84 @@
+# Digifact FEL SDK
+
+> SDKs no oficiales para certificar, anular y consultar documentos tributarios electrónicos (DTE) de Guatemala ante SAT con la API Digifact FEL NUC. Python, JavaScript, PHP y C# / .NET con las mismas funciones.
+
+Usa el SDK en vez de armar el NUC a mano: calcula IVA, totales, frases y complementos, inicia sesión y renueva el token.
+
+| | Instalar | Importar | Requiere |
+|---|---|---|---|
+| Python | `pip install digifact-sdk` | `from digifact_sdk import DigifactClient` | Python 3.10+ |
+| JavaScript | `npm install digifact-sdk` | `import { DigifactClient } from 'digifact-sdk'` | Node 18+, ESM |
+| PHP | `composer require aalonzolu/digifact` | `use Digifact\Fel\DigifactClient;` | PHP 8.1+ |
+| C# / .NET | `dotnet add package Digifact.Fel` | `using Digifact.Fel;` | .NET 10+ |
+
+```python
+from digifact_sdk import DigifactClient, DigifactDuplicateReferenceError, DigifactError
+
+client = DigifactClient(taxid="12345678", username="FELUSER", password="...", environment="test")
+try:
+    result = client.invoice(
+        "CF",
+        [{"description": "Servicio", "qty": 1, "price": 100}],
+        internal_reference="PEDIDO-1001",
+        validate_internal_reference=True,
+    )
+    print(result.auth_number, result.series, result.number)
+except DigifactDuplicateReferenceError:
+    issued = client.find_by_internal_reference("PEDIDO-1001", "2026-12-27")
+except DigifactError as exc:
+    print(exc.code_error, exc.message_global, exc.retryable)
+```
+
+## Reglas
+
+- `environment` es `"test"` por defecto. `"production"` emite documentos con efecto fiscal: úsalo sólo si el usuario lo pide.
+- `username` es sólo la parte corta (`FELUSER`); el SDK arma `GT.<NIT a 12 dígitos>.FELUSER`.
+- El receptor es `"CF"`, un NIT, un CUI de 13 dígitos (el nombre se consulta en SAT) o un objeto con los datos completos.
+- `price` incluye IVA. No sumes el impuesto antes de llamar al SDK.
+- Para poder reintentar sin duplicar, manda siempre una referencia interna con validación. Si la emisión se corta por tiempo de espera, reintenta con la **misma** referencia; el error de duplicado indica que hay que buscar el DTE, no emitirlo de nuevo.
+- Decide por el código global (`codeError`), no por `code`, que en certificación suele ser `3000`. Puede venir nulo.
+- `DIS-001` significa que el DTE sí se certificó y sólo falló su envío: no lo emitas de nuevo.
+- SAT rechaza fechas de emisión con más de 5 días de antigüedad (`FEC-001`).
+- FCAM exige `payment_terms`. NCRE y NDEB exigen el documento de origen, con el mismo receptor.
+- NEV exige todos los datos de transporte y no admite `CF`.
+- Endoso Electrónico: Digifact sólo lo tiene en el ambiente de pruebas.
+- No soportados por el SDK: FPEC, FCPC, FEPE, FARP y FCRP.
+
+## Métodos
+
+| Python | JavaScript / PHP | .NET | Para qué |
+|---|---|---|---|
+| `invoice` | `invoice` | `InvoiceAsync` | FACT, FCAM, NABN, FESP, RDON, RECI, FPEQ |
+| `fuel_invoice` | `fuelInvoice` | `FuelInvoiceAsync` | Combustible con impuesto PETROLEO |
+| `cca_invoice` | `ccaInvoice` | `CcaInvoiceAsync` | Cobro por cuenta ajena |
+| `credit_note` | `creditNote` | `CreditNoteAsync` | NCRE parcial |
+| `credit_note_total` | `creditNoteTotal` | `CreditNoteTotalAsync` | NCRE por el total; no admite facturas a `CF` |
+| `debit_note` | `debitNote` | `DebitNoteAsync` | NDEB |
+| `delivery_note` | `deliveryNote` | `DeliveryNoteAsync` | NEV con Traslado de Mercancías |
+| `cancel` | `cancel` | `CancelAsync` | Anular un DTE |
+| `endorse`, `confirm_endorsement_payment`, `cancel_endorsement`, `get_endorsement` | `endorse`, `confirmEndorsementPayment`, `cancelEndorsement`, `getEndorsement` | los mismos con `Async` | Endoso Electrónico de una FCAM |
+| `get_dte` | `getDte` | `GetDteAsync` | Descargar un DTE |
+| `get_dte_info` | `getDteInfo` | `GetDteInfoAsync` | Datos de un DTE por autorización |
+| `find_by_internal_reference` | `findByInternalReference` | `FindByInternalReferenceAsync` | Buscar DTE por referencia y día |
+| `lookup_nit` / `lookup_cui` | `lookupNit` / `lookupCui` | `LookupNitAsync` / `LookupCuiAsync` | Nombre en SAT |
+
+## SDKs
+
+- [Python](https://raw.githubusercontent.com/aalonzolu/digifact/main/python/README.md): configuración, métodos, frases y errores
+- [JavaScript](https://raw.githubusercontent.com/aalonzolu/digifact/main/javascript/README.md): configuración, métodos, frases y errores
+- [PHP](https://raw.githubusercontent.com/aalonzolu/digifact/main/php/README.md): configuración, métodos, frases y errores
+- [C# / .NET](https://raw.githubusercontent.com/aalonzolu/digifact/main/dotnet/README.md): configuración, métodos, frases y errores
+- [General](https://raw.githubusercontent.com/aalonzolu/digifact/main/README.md): tabla comparativa, exención de combustibles y conexión al servidor MCP
+
+## Documentación de Digifact (Guatemala)
+
+- [API](https://documentacion.digifact.com/gt/api.md): endpoints
+- [NUC JSON](https://documentacion.digifact.com/gt/nuc/json.md): campos y catálogos del formato que envían los SDKs
+- [Errores globales](https://documentacion.digifact.com/gt/guias/catalogo-errores-globales.md): qué significa cada `codeError`
+- [Novedades](https://documentacion.digifact.com/gt/novedades.md): cambios recientes; revísalas ante un error nuevo
+- [Servidor MCP](https://documentacion.digifact.com/global/mcp.md): SSE en `https://documentacion.digifact.com/mcp/sse`
+
+## Optional
+
+- [Ejemplos NUC](https://documentacion.digifact.com/gt/nuc/ejemplos.md): documentos reales en XML y JSON
+- [JSON Schema](https://documentacion.digifact.com/schemas/gt/NUCSchema.json): esquema del NUC

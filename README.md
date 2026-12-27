@@ -7,7 +7,7 @@ SDKs para la API Digifact FEL NUC GT — facturación electrónica SAT Guatemala
 | [Python](./python/) | [`digifact-sdk`](https://pypi.org/p/digifact-sdk) (PyPI) | Python 3.10+ |
 | [JavaScript](./javascript/) | [`digifact-sdk`](https://www.npmjs.com/package/digifact-sdk) (npm) | Node 18+ |
 | [PHP](./php/) | [`aalonzolu/digifact`](https://packagist.org/packages/aalonzolu/digifact) (Packagist) | PHP 8.1+ |
-| [C# / .NET](./dotnet/) | [`Digifact.Fel`](https://www.nuget.org/packages/Digifact.Fel) (NuGet) | .NET 8+ |
+| [C# / .NET](./dotnet/) | [`Digifact.Fel`](https://www.nuget.org/packages/Digifact.Fel) (NuGet) | .NET 10+ |
 
 ## Instalación rápida
 
@@ -98,9 +98,11 @@ Console.WriteLine(result.AuthNumber);
 | `debitNote()` | NDEB | Nota de débito |
 | `creditNote()` | NCRE | Nota de crédito parcial |
 | `creditNoteTotal()` | — | Nota de crédito total (anulación) |
+| `deliveryNote()` | NEV | Nota de envío con el complemento Traslado de Mercancías |
 | `cancel()` | — | Anulación de DTE |
 | `fuelInvoice()` | FACT+Combustible | Factura con IVA + impuesto PETROLEO, o exenta por el Decreto 22-2026 |
 | `ccaInvoice()` | FACT+CCA | Cobro por cuenta ajena |
+| `endorse()`, `confirmEndorsementPayment()`, `cancelEndorsement()`, `getEndorsement()` | — | Endoso Electrónico de FCAM (sólo ambiente de pruebas) |
 | `lookupNit()` | — | Consulta nombre/dirección de un NIT en SAT |
 | `lookupCui()` | — | Consulta el nombre de un CUI (DPI) en SAT |
 | `getDte()` | — | Descarga un DTE ya emitido |
@@ -118,12 +120,15 @@ y el DTE se encuentra por esa referencia:
 | Validar duplicados | `validate_internal_reference=True` | opción `validate_internal_reference` | opción `validate_internal_reference` | `ValidateInternalReference` |
 | Duplicado | `DigifactDuplicateReferenceError` | `DigifactDuplicateReferenceError` | `DigifactDuplicateReferenceException` | `DigifactDuplicateReferenceException` |
 | Buscar por referencia | `find_by_internal_reference()` | `findByInternalReference()` | `findByInternalReference()` | `FindByInternalReferenceAsync()` |
+| Código de error global | `exc.code_error` | `error.codeError` | `$e->getCodeError()` | `ex.CodeError` |
 | ¿Reintentable? | `exc.retryable` | `error.retryable` | `$e->isRetryable()` | `ex.Retryable` |
 | Token vigente | `client.token` | `client.token` | `getToken()` | `Token` |
 
-Ante un `401`, el SDK vuelve a iniciar sesión una vez si tiene contraseña. Los errores HTTP 5xx se marcan como
-reintentables y los 4xx no. `SHARED_GETDTEINFO_BY_INTERNALID` y el error `9022` no están en la
-documentación de Digifact para Guatemala, pero se verificaron en el ambiente de pruebas el 3 de noviembre de 2026.
+Ante un `401`, el SDK vuelve a iniciar sesión una vez si tiene contraseña. Son reintentables los errores HTTP 5xx y los
+códigos globales transitorios (`INT-001`, `INT-002`, `INT-004`, `GOV-001`, `GOV-002`); los demás no. El código global sale
+del [catálogo de errores de Digifact](https://documentacion.digifact.com/gt/guias/catalogo-errores-globales).
+`SHARED_GETDTEINFO_BY_INTERNALID` no está en la documentación de Digifact para Guatemala, pero se verificó en el
+ambiente de pruebas el 3 de noviembre de 2026.
 
 ## Configuración del cliente (común a los 4 SDKs)
 
@@ -217,6 +222,31 @@ client.fuel_invoice("CF", items, frases=[
 La leyenda del subsidio en la representación gráfica la genera Digifact a partir del XML certificado, no
 estos SDKs: al dejar de mandar las frases, deja de imprimirse sola.
 
+## Asistentes de IA
+
+[`llms.txt`](./llms.txt) resume los cuatro SDKs para darle como contexto a un asistente:
+`https://raw.githubusercontent.com/aalonzolu/digifact/main/llms.txt`
+
+Digifact publica su documentación en Markdown ([índice](https://documentacion.digifact.com/llms.txt)) y en un
+[servidor MCP](https://documentacion.digifact.com/global/mcp). Para conectarlo, agrega esto a la configuración de tu cliente:
+
+```json
+{
+  "mcpServers": {
+    "digifact": {
+      "type": "sse",
+      "url": "https://documentacion.digifact.com/mcp/sse"
+    }
+  }
+}
+```
+
+- El transporte es SSE: `type` no aparece en el ejemplo de Digifact, pero algunos clientes lo necesitan para no asumir HTTP.
+- `list_countries`, `get_country_info`, `get_doc_version` y `get_changelog` no piden `access_token`.
+- Las demás consultas piden el `access_token` que devuelve `country_login` con `country: "gt"`, el usuario completo
+  (`GT.<NIT a 12 dígitos>.<USUARIO>`) y la contraseña. Usa sólo credenciales del ambiente de **pruebas**: quedan en la
+  conversación con el asistente.
+
 ## Variables de entorno
 
 ```bash
@@ -233,6 +263,7 @@ digifact-sdk/
 ├── javascript/      SDK JavaScript — package.json, src/
 ├── php/             SDK PHP — composer.json, src/
 ├── dotnet/          SDK C#/.NET — Digifact.Fel.csproj, *.cs
+├── llms.txt         Resumen de los SDKs para asistentes de IA
 ├── docs/            Documentación y colección Postman
 │   └── postman/     Colección y ambiente para Postman
 ├── scripts/         Herramientas de validación y smoke tests

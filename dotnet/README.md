@@ -4,7 +4,7 @@ SDK en C# para la API de facturación electrónica en línea (FEL) de Guatemala 
 
 ## Requisitos
 
-- .NET 8+
+- .NET 10+
 - Sin dependencias externas (usa `System.Net.Http` y `System.Text.Json`)
 
 ## Instalación
@@ -289,7 +289,7 @@ Todos los métodos de emisión son `async`. Devuelven `DteResult` con `.AuthNumb
 | `FuelInvoiceAsync()` | `FuelInvoiceAsync(BuyerDetails buyer, IEnumerable<FuelLineItem> items, string? tipoFrase = null, string? escenario = null, IReadOnlyList<FraseItem>? frases = null, ...)` | FACT con complemento combustible. El subsidio ya terminó: para enviar 9/18 y 9/19 pásalas explícitamente en `frases`. |
 | `CreditNoteAsync()` | `CreditNoteAsync(BuyerDetails buyer, IEnumerable<LineItem> items, OriginDoc origin, string reason, string? tipoFrase = null, string? escenario = null, ...)` | Nota de crédito (NCRE). |
 | `DebitNoteAsync()` | `DebitNoteAsync(BuyerDetails buyer, IEnumerable<LineItem> items, OriginDoc origin, string reason, string? tipoFrase = null, string? escenario = null, ...)` | Nota de débito (NDEB). |
-| `CreditNoteTotalAsync()` | `CreditNoteTotalAsync(string authNumber, string issueDateTime, string reason = "...", string reference = "", ...)` | Nota de crédito total. Devuelve `JsonElement`. |
+| `CreditNoteTotalAsync()` | `CreditNoteTotalAsync(string authNumber, string issueDateTime, string reason = "...", string reference = "", ...)` | Nota de crédito total. No admite facturas a `CF`. Devuelve `JsonElement`. |
 | `CancelAsync()` | `CancelAsync(string authNumber, string receiverId, string issueDateTime, string reason = "Anulación", ...)` | Anula un DTE. Devuelve `JsonElement`. |
 | `LookupNitAsync()` | `LookupNitAsync(string nit, CancellationToken ct = default)` | Consulta SAT. Devuelve `NitInfo`. |
 | `LookupCuiAsync()` | `LookupCuiAsync(string cui, CancellationToken ct = default)` | Consulta SAT por CUI (DPI). Devuelve `CuiInfo`. El nombre viene como `"APELLIDOS, NOMBRES"`, tal como lo registra SAT. |
@@ -304,6 +304,45 @@ Todos los métodos de emisión son `async`. Devuelven `DteResult` con `.AuthNumb
 - **`InvoiceOptions`**: `DocType`, `PaymentTerms` (req. para FCAM), `AmountStr`, `Observaciones`, `TipoPersoneria`, `TipoFrase`, `Escenario`, `InternalReference`, `ValidateInternalReference`.
 - **`InternalReferenceOptions`** (CCA, combustible, NCRE, NDEB): `InternalReference`, `ValidateInternalReference`.
 - **`OriginDoc`** (NCRE/NDEB): `record (string AuthNumber, string Date, string Series, string Number)`.
+
+## Nota de envío (NEV)
+
+Lleva el complemento Traslado de Mercancías, que SAT exige. Todos los datos de transporte son obligatorios.
+
+```csharp
+var nev = await client.DeliveryNoteAsync("77454820", items, new TransportDetails
+{
+    CarrierId = "77454820",
+    CarrierIdType = "NIT",
+    CarrierName = "TRANSPORTES DEMO",
+    Plate = "C123BCD",
+    OriginAddress = "BODEGA ZONA 12, GUATEMALA",
+    ConsigneeId = "77454820",
+    ConsigneeName = "CONSIGNATARIO DEMO",
+    DestinationAddress = "ZONA 10, GUATEMALA",
+    Reason = "Traslado entre bodegas",
+});
+```
+
+- `CarrierIdType` es `NIT`, `CUI` o `Extranjero`.
+- No admite receptor `CF`. El SDK la envía sin IVA ni frases y con los ítems como `Bien`.
+
+## Endoso Electrónico
+
+Cede una factura cambiaria (FCAM) ya certificada. Digifact **sólo lo tiene en el ambiente de pruebas** por ahora.
+
+```csharp
+var endoso = await client.EndorseAsync(fcam.AuthNumber, "14940981", "CESIONARIO, S.A.");
+var guid  = endoso.GetProperty("documentGuid").GetString()!;
+var fecha = endoso.GetProperty("enrolledTimeStamp").GetString()!;
+
+await client.GetEndorsementAsync(guid, fecha);                      // signedXml en base64
+await client.ConfirmEndorsementPaymentAsync(guid, fecha);           // confirma el pago
+await client.CancelEndorsementAsync(guid, fecha, "Error en datos"); // o lo anula
+```
+
+Guarda `documentGuid` y `enrolledTimeStamp` de la respuesta: son del endoso, no del DTE, y las demás operaciones los piden.
+Los rechazos llegan como error de API con el código `9033` y el motivo en el mensaje.
 
 ## Emisión sin duplicados (referencia interna)
 
@@ -338,8 +377,8 @@ await client.CreditNoteAsync(buyer, items, origin, "Devolución", new InternalRe
 - Sin `InternalReference` el payload no cambia: se envía la referencia fija de siempre con `NO_VALIDAR`.
 - `ValidateInternalReference = true` sin `InternalReference` lanza `ArgumentException`.
 - NCRE, NDEB, FCAM, FESP y CCA reciben una ADENDA mínima con la referencia, junto a su complemento.
-- `SHARED_GETDTEINFO_BY_INTERNALID` y el error `9022` no están en la documentación de Digifact para
-  Guatemala, pero se verificaron en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
+- `SHARED_GETDTEINFO_BY_INTERNALID` no está en la documentación de Digifact para
+  Guatemala, pero se verificó en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
   `code` 3000 y `[9022]` en la descripción, y la consulta encuentra el DTE sin prefijo en `DATA2`.
 
 ## Token y reintentos
@@ -403,6 +442,29 @@ catch (DigifactException ex)              // base
     Console.WriteLine($"Error del SDK: {ex.Message}");
 }
 ```
+
+### Código de error global
+
+Digifact clasifica sus errores en un [catálogo global](https://documentacion.digifact.com/gt/guias/catalogo-errores-globales). Usa `ex.CodeError` para decidir qué hacer: en certificación,
+`ex.ApiCode` suele ser `3000` sin importar la causa.
+
+| | Contenido |
+|---|---|
+| `ex.CodeError` | Código del catálogo, p. ej. `FEC-001`. |
+| `ex.MessageGlobal` | Mensaje legible. El SDK también lo agrega al final del mensaje de la excepción. |
+| `ex.DescriptionGlobal` | Detalle con el código original de SAT o Digifact, p. ej. `[FEC-001][FEL_INF300] …`. |
+
+Son nulos cuando la API no los envía (p. ej. si el NUC no cumple el esquema). `ex.Retryable` también es verdadero para los
+códigos transitorios `INT-001`, `INT-002`, `INT-004`, `GOV-001` y `GOV-002`. `INT-003` queda fuera, aunque el catálogo lo
+marca como reintentable, porque Digifact también lo usa cuando el DTE no existe. Con `DIS-001` el DTE **sí** se certificó y
+sólo falló su envío: no lo emitas de nuevo.
+
+## Asistentes de IA
+
+- [llms.txt](https://raw.githubusercontent.com/aalonzolu/digifact/main/llms.txt): resumen de los SDKs para darle como contexto a
+  un asistente.
+- Servidor MCP de Digifact con la documentación de la API:
+  [cómo conectarlo](https://github.com/aalonzolu/digifact#asistentes-de-ia).
 
 ## Ejecutar las pruebas
 

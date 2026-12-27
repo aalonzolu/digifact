@@ -8,6 +8,7 @@ use Digifact\Fel\DigifactAuthException;
 use Digifact\Fel\DigifactClient;
 use Digifact\Fel\DigifactDuplicateReferenceException;
 use Digifact\Fel\DigifactException;
+use Digifact\Fel\DigifactValidationException;
 use Digifact\Fel\DteBuilder;
 
 /**
@@ -223,6 +224,169 @@ class ResilienceTest extends TestCase
         ]);
 
         $this->assertInstanceOf(DigifactDuplicateReferenceException::class, $error);
+    }
+
+    private const TRANSPORT = [
+        'carrier_id' => '77454820',
+        'carrier_id_type' => 'NIT',
+        'carrier_name' => 'TRANSPORTES DEMO',
+        'plate' => 'C123BCD',
+        'origin_address' => 'BODEGA ZONA 12, GUATEMALA',
+        'consignee_id' => '77454820',
+        'consignee_name' => 'CONSIGNATARIO DEMO',
+        'destination_address' => 'ZONA 10, GUATEMALA',
+        'reason' => 'Traslado entre bodegas',
+    ];
+    private const BUYER = ['taxid' => '77454820', 'name' => 'CLIENTE DEMO'];
+    private const ENDORSEMENT_GUID = '80733B97-53BD-4470-A7B5-48086B6EA317';
+    private const ENROLLED_AT = '2026-11-18T18:09:38';
+
+    public function testNevCarriesTheTransportComplementWithoutTaxesOrFrases(): void
+    {
+        $transport = $this->certifying();
+
+        $this->aClient($transport)->deliveryNote(self::BUYER, self::ITEMS, self::TRANSPORT);
+
+        $payload = self::sentPayload($transport);
+        $complement = $payload['AdditionalDocumentInfo']['AdditionalInfo'][0];
+        $this->assertSame('NEV', $payload['Header']['DocType']);
+        $this->assertSame('TRASMER', $complement['Code']);
+        $this->assertSame([
+            'IDTransportista' => '77454820',
+            'TipoDocumentoIdentificacion' => 'NIT',
+            'NombreTransportista' => 'TRANSPORTES DEMO',
+            'Placa' => 'C123BCD',
+            'DireccionProcedencia' => 'BODEGA ZONA 12, GUATEMALA',
+            'NITCUIConsignatario' => '77454820',
+            'NombreConsignatario' => 'CONSIGNATARIO DEMO',
+            'DireccionDestino' => 'ZONA 10, GUATEMALA',
+            'Motivo' => 'Traslado entre bodegas',
+        ], array_column($complement['AditionalInfo'], 'Value', 'Name'));
+        $this->assertSame('Bien', $payload['Items'][0]['Type']);
+        $this->assertNull($payload['Items'][0]['Taxes']);
+        $this->assertStringNotContainsString('TipoFrase', json_encode($payload['Seller']));
+    }
+
+    public function testIncompleteTransportIsRejectedBeforeSending(): void
+    {
+        $this->expectException(DigifactValidationException::class);
+        $this->expectExceptionMessage('transport is missing: plate, reason');
+
+        $this->aClient(new FakeTransport())
+            ->deliveryNote(self::BUYER, self::ITEMS, ['plate' => '', 'reason' => ''] + self::TRANSPORT);
+    }
+
+    private function sentToEndoso(callable $call): array
+    {
+        $transport = (new FakeTransport())->on('POST', '/Endoso', self::response(200, ['code' => 1]));
+        $call($this->aClient($transport));
+        return json_decode($transport->callsTo('POST', '/Endoso')[0]['body'], true);
+    }
+
+    public function testEndorseSendsTheDteAndTheAssignee(): void
+    {
+        $this->assertSame([
+            'Operacion'  => 'EMIT',
+            'EndosoData' => [
+                'NitCedente'            => '12345678',
+                'NombreCedente'         => self::SELLER_NAME,
+                'IdCesionario'          => '14940981',
+                'NombreCesionario'      => 'CESIONARIO',
+                'NumeroAutorizacionDTE' => 'AAAA',
+                'NumeroContrato'        => 'C-1',
+            ],
+        ], $this->sentToEndoso(fn($c) => $c->endorse('AAAA', '14940981', 'CESIONARIO', ['contract_number' => 'C-1'])));
+    }
+
+    public function testConfirmAndCancelReferenceTheEndorsement(): void
+    {
+        $reference = [
+            'DocumentGUID' => self::ENDORSEMENT_GUID,
+            'TaxIdCedente' => '12345678',
+            'FechaHora'    => self::ENROLLED_AT,
+        ];
+
+        $this->assertSame(
+            ['Operacion' => 'VALIDATE', 'EndosoData' => $reference],
+            $this->sentToEndoso(fn($c) => $c->confirmEndorsementPayment(self::ENDORSEMENT_GUID, self::ENROLLED_AT))
+        );
+        $this->assertSame(
+            ['Operacion' => 'CANCEL', 'EndosoData' => $reference + ['MotivoAnulacion' => 'Error']],
+            $this->sentToEndoso(fn($c) => $c->cancelEndorsement(self::ENDORSEMENT_GUID, self::ENROLLED_AT, 'Error'))
+        );
+    }
+
+    private const TOO_OLD = [
+        'code'              => 3000,
+        'description'       => '[3022] - FEL_INF300',
+        'codeError'         => 'FEC-001',
+        'messageGlobal'     => 'La fecha de emisión supera el plazo permitido para certificar.',
+        'descriptionGlobal' => '[FEC-001][FEL_INF300] FEL_INF300',
+    ];
+
+    private function errorOf(string $path, array $reply, callable $call): DigifactApiException
+    {
+        try {
+            $call($this->aClient((new FakeTransport())->on('POST', $path, $reply)));
+        } catch (DigifactApiException $error) {
+            return $error;
+        }
+        $this->fail('Expected a DigifactApiException');
+    }
+
+    private function certifyError(array $body): DigifactApiException
+    {
+        return $this->errorOf(self::CERTIFY, self::response(200, $body), fn($client) => $client->invoice('CF', self::ITEMS));
+    }
+
+    public function testCertificationErrorExposesTheGlobalFields(): void
+    {
+        $error = $this->certifyError(self::TOO_OLD);
+
+        $this->assertSame('FEC-001', $error->getCodeError());
+        $this->assertSame(self::TOO_OLD['messageGlobal'], $error->getMessageGlobal());
+        $this->assertSame(self::TOO_OLD['descriptionGlobal'], $error->getDescriptionGlobal());
+        $this->assertStringContainsString('[FEC-001] ' . self::TOO_OLD['messageGlobal'], $error->getMessage());
+        $this->assertFalse($error->isRetryable());
+    }
+
+    public function testTransientGlobalCodeIsRetryable(): void
+    {
+        $this->assertTrue($this->certifyError(['code' => 3000, 'codeError' => 'GOV-001'])->isRetryable());
+    }
+
+    public function testErrorWithoutGlobalFields(): void
+    {
+        $error = $this->certifyError(['code' => 400, 'description' => 'No coincide con el esquema']);
+
+        $this->assertNull($error->getCodeError());
+        $this->assertNull($error->getMessageGlobal());
+    }
+
+    public function testCancellationAnswersTheGlobalFieldsCapitalized(): void
+    {
+        $body = ['Codigo' => 3085, 'CodeError' => 'INT-003', 'MessageGlobal' => 'Recurso no disponible.'];
+
+        $error = $this->errorOf(
+            '/CancelFelGT',
+            self::response(400, $body),
+            fn($client) => $client->cancel('X', 'CF', '2026-12-20 10:00:00')
+        );
+
+        $this->assertSame('INT-003', $error->getCodeError());
+        $this->assertStringContainsString('Recurso no disponible.', $error->getMessage());
+        $this->assertFalse($error->isRetryable());
+    }
+
+    public function testRejectedTotalCreditNoteIsAnError(): void
+    {
+        $error = $this->errorOf(
+            '/cert/ncredtotal',
+            self::response(200, ['code' => 9015, 'description' => 'SECCION 3.5', 'codeError' => 'REF-003']),
+            fn($client) => $client->creditNoteTotal('X', '2026-12-20 10:00:00')
+        );
+
+        $this->assertSame('REF-003', $error->getCodeError());
     }
 
     public function testGlobalErrorCodeBus003IsADuplicate(): void

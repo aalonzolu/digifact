@@ -288,7 +288,7 @@ Todos los métodos devuelven `DteResult` (con `$result->authNumber`, `series`, `
 | `fuelInvoice()` | `fuelInvoice(string\|array $buyer, array $items, array $opts = [])` | `DteResult` | FACT con complemento combustible (IVA + PETROLEO). `$opts['frases']`, `$opts['tipo_frase']`, `$opts['escenario']`. El SDK no envía frases de subsidio automáticamente — ver [Subsidio combustible](#subsidio-combustible). |
 | `creditNote()` | `creditNote(string\|array $buyer, array $items, array $origin, string $reason, array $opts = [])` | `DteResult` | Nota de crédito (NCRE) — ajuste parcial del documento origen. |
 | `debitNote()` | `debitNote(string\|array $buyer, array $items, array $origin, string $reason, array $opts = [])` | `DteResult` | Nota de débito (NDEB). |
-| `creditNoteTotal()` | `creditNoteTotal(string $authNumber, string $issueDateTime, string $reason = '...', string $reference = '')` | `array` | Nota de crédito total sobre un DTE previo. |
+| `creditNoteTotal()` | `creditNoteTotal(string $authNumber, string $issueDateTime, string $reason = '...', string $reference = '')` | `array` | Nota de crédito total sobre un DTE previo. No admite facturas a `CF`. |
 | `cancel()` | `cancel(string $authNumber, string $receiverId, string $issueDateTime, string $reason = 'Anulación')` | `array` | Anula un DTE emitido. |
 | `lookupNit()` | `lookupNit(string $nit)` | `array` | Consulta el nombre y dirección de un NIT en SAT. Devuelve `['nit','name','address','city','district','state']`. |
 | `lookupCui()` | `lookupCui(string $cui)` | `array` | Consulta el nombre de un CUI (DPI) en SAT. Devuelve `['cui','name','status']`. El nombre viene como `"APELLIDOS, NOMBRES"`, tal como lo registra SAT. |
@@ -307,6 +307,43 @@ Todos los métodos devuelven `DteResult` (con `$result->authNumber`, `series`, `
 - **`$items`**: lista de arreglos con `description` (string, req), `price` (float, req), `qty` (float, 1), `type` (`'Bien'`/`'Servicio'`), `unit_of_measure` (`'UNI'`), `discount` (opcional).
 - **`$opts`**: `doc_type` (`'FACT'`/`'FCAM'`/`'FESP'`/`'FPEQ'`/`'NABN'`/`'RDON'`/`'RECI'`), `payment_terms` (req. para FCAM), `amount_str`, `observaciones`, `tipo_personeria`, `tipo_frase`, `escenario`, `internal_reference`, `validate_internal_reference`.
 - **`$origin`** (NCRE/NDEB): `['auth_number' => ..., 'date' => 'YYYY-MM-DD', 'series' => ..., 'number' => ...]`.
+
+## Nota de envío (NEV)
+
+Lleva el complemento Traslado de Mercancías, que SAT exige. Todos los datos de transporte son obligatorios.
+
+```php
+$nev = $client->deliveryNote('77454820', [['description' => 'Caja', 'qty' => 2, 'price' => 100]], [
+    'carrier_id' => '77454820',
+    'carrier_id_type' => 'NIT',
+    'carrier_name' => 'TRANSPORTES DEMO',
+    'plate' => 'C123BCD',
+    'origin_address' => 'BODEGA ZONA 12, GUATEMALA',
+    'consignee_id' => '77454820',
+    'consignee_name' => 'CONSIGNATARIO DEMO',
+    'destination_address' => 'ZONA 10, GUATEMALA',
+    'reason' => 'Traslado entre bodegas',
+]);
+```
+
+- `carrier_id_type` es `NIT`, `CUI` o `Extranjero`.
+- No admite receptor `CF`. El SDK la envía sin IVA ni frases y con los ítems como `Bien`.
+
+## Endoso Electrónico
+
+Cede una factura cambiaria (FCAM) ya certificada. Digifact **sólo lo tiene en el ambiente de pruebas** por ahora.
+
+```php
+$endoso = $client->endorse($fcam->authNumber, '14940981', 'CESIONARIO, S.A.');
+[$guid, $fecha] = [$endoso['documentGuid'], $endoso['enrolledTimeStamp']];
+
+$client->getEndorsement($guid, $fecha);                    // signedXml en base64
+$client->confirmEndorsementPayment($guid, $fecha);         // confirma el pago
+$client->cancelEndorsement($guid, $fecha, 'Error en datos'); // o lo anula
+```
+
+Guarda `documentGuid` y `enrolledTimeStamp` de la respuesta: son del endoso, no del DTE, y las demás operaciones los piden.
+Los rechazos llegan como error de API con el código `9033` y el motivo en el mensaje.
 
 ## Emisión sin duplicados (referencia interna)
 
@@ -332,8 +369,8 @@ try {
 
 * Sin `internal_reference` el payload no cambia: se envía la referencia fija de siempre con `NO_VALIDAR`.
 * NCRE, NDEB, FCAM, FESP y CCA reciben una ADENDA mínima con la referencia, junto a su complemento.
-* `SHARED_GETDTEINFO_BY_INTERNALID` y el error `9022` no están en la documentación de Digifact para
-  Guatemala, pero se verificaron en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
+* `SHARED_GETDTEINFO_BY_INTERNALID` no está en la documentación de Digifact para
+  Guatemala, pero se verificó en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
   `code` 3000 y `[9022]` en la descripción, y la consulta encuentra el DTE sin prefijo en `DATA2`.
 
 ## Token y reintentos
@@ -382,6 +419,29 @@ try {
     echo "Error del SDK: {$e->getMessage()}\n";
 }
 ```
+
+### Código de error global
+
+Digifact clasifica sus errores en un [catálogo global](https://documentacion.digifact.com/gt/guias/catalogo-errores-globales). Usa `$e->getCodeError()` para decidir qué hacer: en certificación,
+`$e->getApiCode()` suele ser `3000` sin importar la causa.
+
+| | Contenido |
+|---|---|
+| `$e->getCodeError()` | Código del catálogo, p. ej. `FEC-001`. |
+| `$e->getMessageGlobal()` | Mensaje legible. El SDK también lo agrega al final del mensaje de la excepción. |
+| `$e->getDescriptionGlobal()` | Detalle con el código original de SAT o Digifact, p. ej. `[FEC-001][FEL_INF300] …`. |
+
+Son nulos cuando la API no los envía (p. ej. si el NUC no cumple el esquema). `$e->isRetryable()` también es verdadero para los
+códigos transitorios `INT-001`, `INT-002`, `INT-004`, `GOV-001` y `GOV-002`. `INT-003` queda fuera, aunque el catálogo lo
+marca como reintentable, porque Digifact también lo usa cuando el DTE no existe. Con `DIS-001` el DTE **sí** se certificó y
+sólo falló su envío: no lo emitas de nuevo.
+
+## Asistentes de IA
+
+- [llms.txt](https://raw.githubusercontent.com/aalonzolu/digifact/main/llms.txt): resumen de los SDKs para darle como contexto a
+  un asistente.
+- Servidor MCP de Digifact con la documentación de la API:
+  [cómo conectarlo](https://github.com/aalonzolu/digifact#asistentes-de-ia).
 
 ## Ejecutar las pruebas
 
