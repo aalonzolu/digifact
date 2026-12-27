@@ -4,7 +4,7 @@ SDK en C# para la API de facturación electrónica en línea (FEL) de Guatemala 
 
 ## Requisitos
 
-- .NET 8+
+- .NET 10+
 - Sin dependencias externas (usa `System.Net.Http` y `System.Text.Json`)
 
 ## Instalación
@@ -304,6 +304,45 @@ Todos los métodos de emisión son `async`. Devuelven `DteResult` con `.AuthNumb
 - **`InvoiceOptions`**: `DocType`, `PaymentTerms` (req. para FCAM), `AmountStr`, `Observaciones`, `TipoPersoneria`, `TipoFrase`, `Escenario`, `InternalReference`, `ValidateInternalReference`.
 - **`InternalReferenceOptions`** (CCA, combustible, NCRE, NDEB): `InternalReference`, `ValidateInternalReference`.
 - **`OriginDoc`** (NCRE/NDEB): `record (string AuthNumber, string Date, string Series, string Number)`.
+
+## Nota de envío (NEV)
+
+Lleva el complemento Traslado de Mercancías, que SAT exige. Todos los datos de transporte son obligatorios.
+
+```csharp
+var nev = await client.DeliveryNoteAsync("77454820", items, new TransportDetails
+{
+    CarrierId = "77454820",
+    CarrierIdType = "NIT",
+    CarrierName = "TRANSPORTES DEMO",
+    Plate = "C123BCD",
+    OriginAddress = "BODEGA ZONA 12, GUATEMALA",
+    ConsigneeId = "77454820",
+    ConsigneeName = "CONSIGNATARIO DEMO",
+    DestinationAddress = "ZONA 10, GUATEMALA",
+    Reason = "Traslado entre bodegas",
+});
+```
+
+- `CarrierIdType` es `NIT`, `CUI` o `Extranjero`.
+- No admite receptor `CF`. El SDK la envía sin IVA ni frases y con los ítems como `Bien`.
+
+## Endoso Electrónico
+
+Cede una factura cambiaria (FCAM) ya certificada. Digifact **sólo lo tiene en el ambiente de pruebas** por ahora.
+
+```csharp
+var endoso = await client.EndorseAsync(fcam.AuthNumber, "14940981", "CESIONARIO, S.A.");
+var guid  = endoso.GetProperty("documentGuid").GetString()!;
+var fecha = endoso.GetProperty("enrolledTimeStamp").GetString()!;
+
+await client.GetEndorsementAsync(guid, fecha);                      // signedXml en base64
+await client.ConfirmEndorsementPaymentAsync(guid, fecha);           // confirma el pago
+await client.CancelEndorsementAsync(guid, fecha, "Error en datos"); // o lo anula
+```
+
+Guarda `documentGuid` y `enrolledTimeStamp` de la respuesta: son del endoso, no del DTE, y las demás operaciones los piden.
+Los rechazos llegan como error de API con el código `9033` y el motivo en el mensaje.
 
 ## Emisión sin duplicados (referencia interna)
 

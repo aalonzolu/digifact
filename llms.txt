@@ -9,7 +9,7 @@ Usa el SDK en vez de armar el NUC a mano: calcula IVA, totales, frases y complem
 | Python | `pip install digifact-sdk` | `from digifact_sdk import DigifactClient` | Python 3.10+ |
 | JavaScript | `npm install digifact-sdk` | `import { DigifactClient } from 'digifact-sdk'` | Node 18+, ESM |
 | PHP | `composer require aalonzolu/digifact` | `use Digifact\Fel\DigifactClient;` | PHP 8.1+ |
-| C# / .NET | `dotnet add package Digifact.Fel` | `using Digifact.Fel;` | .NET 10 |
+| C# / .NET | `dotnet add package Digifact.Fel` | `using Digifact.Fel;` | .NET 10+ |
 
 ```python
 from digifact_sdk import DigifactClient, DigifactDuplicateReferenceError, DigifactError
@@ -40,7 +40,9 @@ except DigifactError as exc:
 - `DIS-001` significa que el DTE sí se certificó y sólo falló su envío: no lo emitas de nuevo.
 - SAT rechaza fechas de emisión con más de 5 días de antigüedad (`FEC-001`).
 - FCAM exige `payment_terms`. NCRE y NDEB exigen el documento de origen, con el mismo receptor.
-- No soportados por el SDK: Endoso Electrónico, notas de envío (NEV) y los tipos FPEC, FCPC, FEPE, FARP y FCRP.
+- NEV exige todos los datos de transporte y no admite `CF`.
+- Endoso Electrónico: Digifact sólo lo tiene en el ambiente de pruebas.
+- No soportados por el SDK: FPEC, FCPC, FEPE, FARP y FCRP.
 
 ## Métodos
 
@@ -52,7 +54,9 @@ except DigifactError as exc:
 | `credit_note` | `creditNote` | `CreditNoteAsync` | NCRE parcial |
 | `credit_note_total` | `creditNoteTotal` | `CreditNoteTotalAsync` | NCRE por el total; no admite facturas a `CF` |
 | `debit_note` | `debitNote` | `DebitNoteAsync` | NDEB |
+| `delivery_note` | `deliveryNote` | `DeliveryNoteAsync` | NEV con Traslado de Mercancías |
 | `cancel` | `cancel` | `CancelAsync` | Anular un DTE |
+| `endorse`, `confirm_endorsement_payment`, `cancel_endorsement`, `get_endorsement` | `endorse`, `confirmEndorsementPayment`, `cancelEndorsement`, `getEndorsement` | los mismos con `Async` | Endoso Electrónico de una FCAM |
 | `get_dte` | `getDte` | `GetDteAsync` | Descargar un DTE |
 | `get_dte_info` | `getDteInfo` | `GetDteInfoAsync` | Datos de un DTE por autorización |
 | `find_by_internal_reference` | `findByInternalReference` | `FindByInternalReferenceAsync` | Buscar DTE por referencia y día |

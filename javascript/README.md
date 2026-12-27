@@ -291,6 +291,42 @@ Todos los métodos son **asíncronos**. Los de emisión devuelven `DteResult` co
 - **`opts`**: `doc_type`, `payment_terms` (req. para FCAM), `amount_str`, `observaciones`, `tipo_personeria`, `tipo_frase`, `escenario`, `internal_reference`, `validate_internal_reference`.
 - **`origin`** (NCRE/NDEB): `{ auth_number, date: 'YYYY-MM-DD', series, number }`.
 
+## Nota de envío (NEV)
+
+Lleva el complemento Traslado de Mercancías, que SAT exige. Todos los datos de transporte son obligatorios.
+
+```js
+const nev = await client.deliveryNote('77454820', [{ description: 'Caja', qty: 2, price: 100 }], {
+  carrier_id: '77454820',
+  carrier_id_type: 'NIT',
+  carrier_name: 'TRANSPORTES DEMO',
+  plate: 'C123BCD',
+  origin_address: 'BODEGA ZONA 12, GUATEMALA',
+  consignee_id: '77454820',
+  consignee_name: 'CONSIGNATARIO DEMO',
+  destination_address: 'ZONA 10, GUATEMALA',
+  reason: 'Traslado entre bodegas',
+});
+```
+
+- `carrier_id_type` es `NIT`, `CUI` o `Extranjero`.
+- No admite receptor `CF`. El SDK la envía sin IVA ni frases y con los ítems como `Bien`.
+
+## Endoso Electrónico
+
+Cede una factura cambiaria (FCAM) ya certificada. Digifact **sólo lo tiene en el ambiente de pruebas** por ahora.
+
+```js
+const { documentGuid, enrolledTimeStamp } = await client.endorse(fcam.authNumber, '14940981', 'CESIONARIO, S.A.');
+
+await client.getEndorsement(documentGuid, enrolledTimeStamp);                 // signedXml en base64
+await client.confirmEndorsementPayment(documentGuid, enrolledTimeStamp);      // confirma el pago
+await client.cancelEndorsement(documentGuid, enrolledTimeStamp, 'Error en datos'); // o lo anula
+```
+
+Guarda `documentGuid` y `enrolledTimeStamp` de la respuesta: son del endoso, no del DTE, y las demás operaciones los piden.
+Los rechazos llegan como error de API con el código `9033` y el motivo en el mensaje.
+
 ## Emisión sin duplicados (referencia interna)
 
 Digifact guarda una referencia interna por DTE (el `Code` de la ADENDA). Con `validate_internal_reference: true`

@@ -7,7 +7,7 @@ SDKs para la API Digifact FEL NUC GT — facturación electrónica SAT Guatemala
 | [Python](./python/) | [`digifact-sdk`](https://pypi.org/p/digifact-sdk) (PyPI) | Python 3.10+ |
 | [JavaScript](./javascript/) | [`digifact-sdk`](https://www.npmjs.com/package/digifact-sdk) (npm) | Node 18+ |
 | [PHP](./php/) | [`aalonzolu/digifact`](https://packagist.org/packages/aalonzolu/digifact) (Packagist) | PHP 8.1+ |
-| [C# / .NET](./dotnet/) | [`Digifact.Fel`](https://www.nuget.org/packages/Digifact.Fel) (NuGet) | .NET 8+ |
+| [C# / .NET](./dotnet/) | [`Digifact.Fel`](https://www.nuget.org/packages/Digifact.Fel) (NuGet) | .NET 10+ |
 
 ## Instalación rápida
 
@@ -98,9 +98,11 @@ Console.WriteLine(result.AuthNumber);
 | `debitNote()` | NDEB | Nota de débito |
 | `creditNote()` | NCRE | Nota de crédito parcial |
 | `creditNoteTotal()` | — | Nota de crédito total (anulación) |
+| `deliveryNote()` | NEV | Nota de envío con el complemento Traslado de Mercancías |
 | `cancel()` | — | Anulación de DTE |
 | `fuelInvoice()` | FACT+Combustible | Factura con IVA + impuesto PETROLEO, o exenta por el Decreto 22-2026 |
 | `ccaInvoice()` | FACT+CCA | Cobro por cuenta ajena |
+| `endorse()`, `confirmEndorsementPayment()`, `cancelEndorsement()`, `getEndorsement()` | — | Endoso Electrónico de FCAM (sólo ambiente de pruebas) |
 | `lookupNit()` | — | Consulta nombre/dirección de un NIT en SAT |
 | `lookupCui()` | — | Consulta el nombre de un CUI (DPI) en SAT |
 | `getDte()` | — | Descarga un DTE ya emitido |

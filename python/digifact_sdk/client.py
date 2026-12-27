@@ -10,6 +10,7 @@ from typing import Any
 import requests
 
 from .builder import (
+    TRANSPORT_FIELDS,
     build_cca,
     build_fact,
     build_fact_combustible,
@@ -19,6 +20,7 @@ from .builder import (
     build_nabn,
     build_ncre,
     build_ndeb,
+    build_nev,
     apply_internal_reference,
     build_rdon,
     build_reci,
@@ -824,6 +826,109 @@ class DigifactClient:
         )
         return self._parse_result(data)
 
+    def delivery_note(
+        self,
+        buyer: str | dict,
+        items: list[dict],
+        transport: dict,
+        *,
+        amount_str: str = "",
+        observaciones: str = "-",
+        internal_reference: str | None = None,
+        validate_internal_reference: bool = False,
+    ) -> DteResult:
+        """Emit a NEV (Nota de Envío) with the goods transport complement (TRASMER).
+
+        Parameters
+        ----------
+        buyer:
+            NIT, CUI or explicit buyer dict; Digifact rejects "CF" for NEV.
+        transport:
+            All required: ``carrier_id``, ``carrier_id_type`` ("NIT", "CUI" or "Extranjero"),
+            ``carrier_name``, ``plate``, ``origin_address``, ``consignee_id``,
+            ``consignee_name``, ``destination_address`` and ``reason``.
+        """
+        missing = [field for field in TRANSPORT_FIELDS if not transport.get(field)]
+        if missing:
+            raise DigifactValidationError(f"transport is missing: {', '.join(missing)}")
+        seller_name, seller_address = self._get_seller_info()
+        payload = build_nev(
+            self.taxid,
+            seller_name,
+            seller_address,
+            self._resolve_buyer(buyer),
+            items,
+            transport,
+            afiliacion=self.afiliacion_iva,
+            amount_str=amount_str,
+            observaciones=observaciones,
+        )
+        data = self._certify(
+            payload,
+            internal_reference=internal_reference,
+            validate_internal_reference=validate_internal_reference,
+        )
+        return self._parse_result(data)
+
+    # ── Endoso Electrónico ────────────────────────────────────────────────────
+
+    def endorse(
+        self,
+        auth_number: str,
+        assignee_id: str,
+        assignee_name: str,
+        *,
+        contract_number: str = "",
+        contract_type: str = "",
+    ) -> dict:
+        """Endorse (cede) a certified FCAM to an assignee.
+
+        Keep ``documentGuid`` and ``enrolledTimeStamp`` from the response: the other
+        endorsement methods need them. Digifact only offers it in the test environment so far.
+        """
+        seller_name, _ = self._get_seller_info()
+        data = {
+            "NitCedente": self.taxid,
+            "NombreCedente": seller_name,
+            "IdCesionario": assignee_id,
+            "NombreCesionario": assignee_name,
+            "NumeroAutorizacionDTE": auth_number,
+        }
+        if contract_number:
+            data["NumeroContrato"] = contract_number
+        if contract_type:
+            data["TipoContrato"] = contract_type
+        return self._endorsement("EMIT", data)
+
+    def confirm_endorsement_payment(self, document_guid: str, enrolled_at: str) -> dict:
+        """Confirm the payment of an endorsement; ``enrolled_at`` is its ``enrolledTimeStamp``."""
+        return self._endorsement("VALIDATE", self._endorsement_ref(document_guid, enrolled_at))
+
+    def cancel_endorsement(self, document_guid: str, enrolled_at: str, reason: str) -> dict:
+        """Cancel an endorsement; ``enrolled_at`` is its ``enrolledTimeStamp``."""
+        return self._endorsement(
+            "CANCEL", {**self._endorsement_ref(document_guid, enrolled_at), "MotivoAnulacion": reason}
+        )
+
+    def get_endorsement(self, document_guid: str, enrolled_at: str) -> dict:
+        """Get an endorsement and its signed XML; the date part of ``enrolledTimeStamp`` is enough."""
+        resp = self._send(
+            "get",
+            f"{self.base_url}/Endoso/",
+            json_content=False,
+            params={"documentGuid": document_guid, "fecha": enrolled_at[:10]},
+        )
+        _raise_for_status(resp, "GetEndoso")
+        return _check_response(resp.json())
+
+    def _endorsement_ref(self, document_guid: str, enrolled_at: str) -> dict:
+        return {"DocumentGUID": document_guid, "TaxIdCedente": self.taxid, "FechaHora": enrolled_at}
+
+    def _endorsement(self, operation: str, data: dict) -> dict:
+        resp = self._send("post", f"{self.base_url}/Endoso", json={"Operacion": operation, "EndosoData": data})
+        _raise_for_status(resp, "Endoso")
+        return _check_response(resp.json())
+
     def cancel(
         self,
         auth_number: str,
@@ -1026,10 +1131,12 @@ def _raise_for_status(resp: requests.Response, operation: str) -> None:
     try:
         resp.raise_for_status()
     except requests.HTTPError as exc:
+        raw = _try_json(resp)
+        api_message = (raw.get("message") or raw.get("Mensaje")) if isinstance(raw, dict) else None
         raise DigifactApiError(
-            f"{operation} HTTP error: {exc}",
+            f"{operation} HTTP error: {exc}" + (f"\n\n{api_message}" if api_message else ""),
             code=resp.status_code,
-            raw=_try_json(resp),
+            raw=raw,
             retryable=resp.status_code >= 500,
         ) from exc
 

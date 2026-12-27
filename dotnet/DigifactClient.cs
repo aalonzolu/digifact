@@ -670,6 +670,108 @@ public sealed class DigifactClient : IDisposable
     }
 
     /// <summary>
+    /// Emit a NEV (Nota de Envío) with the goods transport complement (TRASMER).
+    /// </summary>
+    /// <param name="buyer">NIT, CUI or explicit buyer; Digifact rejects <c>"CF"</c> for NEV.</param>
+    /// <param name="items">Goods being transported.</param>
+    /// <param name="transport">Transport data; every field is required.</param>
+    /// <param name="reference">Optional Digifact internal reference.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public async Task<DteResult> DeliveryNoteAsync(
+        BuyerDetails buyer, IReadOnlyList<LineItem> items, TransportDetails transport,
+        InternalReferenceOptions? reference = null, CancellationToken ct = default)
+    {
+        var missing = transport.ToFields().Where(f => string.IsNullOrEmpty(f.Value)).Select(f => f.Field).ToList();
+        if (missing.Count > 0)
+            throw new DigifactValidationException($"transport is missing: {string.Join(", ", missing)}");
+
+        reference ??= NoInternalReference;
+        var (sellerName, sellerAddress) = await GetSellerInfoAsync(ct);
+        var buyerNode = await ResolveBuyerAsync(buyer, ct);
+        var payload = DteBuilder.BuildNev(
+            _taxid, sellerName, sellerAddress, buyerNode, items, transport, _afiliacionIva);
+        var data = await CertifyAsync(payload, reference.InternalReference, reference.ValidateInternalReference, ct);
+        return DteResult.FromJson(data);
+    }
+
+    // ── Endoso Electrónico ─────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Endorse (cede) a certified FCAM to an assignee. Keep <c>documentGuid</c> and <c>enrolledTimeStamp</c>
+    /// from the response: the other endorsement methods need them.
+    /// Digifact only offers it in the test environment so far.
+    /// </summary>
+    /// <param name="authNumber">Authorization UUID of the FCAM.</param>
+    /// <param name="assigneeId">NIT or CUI of the assignee (cesionario).</param>
+    /// <param name="assigneeName">Name of the assignee.</param>
+    /// <param name="contractNumber">Optional contract number.</param>
+    /// <param name="contractType">Optional contract type.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public async Task<JsonElement> EndorseAsync(
+        string authNumber, string assigneeId, string assigneeName,
+        string? contractNumber = null, string? contractType = null, CancellationToken ct = default)
+    {
+        var (sellerName, _) = await GetSellerInfoAsync(ct);
+        var data = new JsonObject
+        {
+            ["NitCedente"]            = _taxid,
+            ["NombreCedente"]         = sellerName,
+            ["IdCesionario"]          = assigneeId,
+            ["NombreCesionario"]      = assigneeName,
+            ["NumeroAutorizacionDTE"] = authNumber,
+        };
+        if (!string.IsNullOrEmpty(contractNumber))
+            data["NumeroContrato"] = contractNumber;
+        if (!string.IsNullOrEmpty(contractType))
+            data["TipoContrato"] = contractType;
+        return await EndorsementAsync("EMIT", data, ct);
+    }
+
+    /// <summary>Confirm the payment of an endorsement.</summary>
+    /// <param name="documentGuid">GUID of the endorsement, not of the DTE.</param>
+    /// <param name="enrolledAt"><c>enrolledTimeStamp</c> of the endorsement.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public Task<JsonElement> ConfirmEndorsementPaymentAsync(
+        string documentGuid, string enrolledAt, CancellationToken ct = default) =>
+        EndorsementAsync("VALIDATE", EndorsementRef(documentGuid, enrolledAt), ct);
+
+    /// <summary>Cancel an endorsement.</summary>
+    /// <param name="documentGuid">GUID of the endorsement, not of the DTE.</param>
+    /// <param name="enrolledAt"><c>enrolledTimeStamp</c> of the endorsement.</param>
+    /// <param name="reason">Reason for the cancellation.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public Task<JsonElement> CancelEndorsementAsync(
+        string documentGuid, string enrolledAt, string reason, CancellationToken ct = default)
+    {
+        var data = EndorsementRef(documentGuid, enrolledAt);
+        data["MotivoAnulacion"] = reason;
+        return EndorsementAsync("CANCEL", data, ct);
+    }
+
+    /// <summary>Get an endorsement and its signed XML.</summary>
+    /// <param name="documentGuid">GUID of the endorsement, not of the DTE.</param>
+    /// <param name="enrolledAt"><c>enrolledTimeStamp</c> of the endorsement; its date part is enough.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public async Task<JsonElement> GetEndorsementAsync(
+        string documentGuid, string enrolledAt, CancellationToken ct = default) =>
+        CheckResponse(await GetAsync("/Endoso/", new Dictionary<string, string>
+        {
+            ["documentGuid"] = documentGuid,
+            ["fecha"]        = enrolledAt.Split('T', ' ')[0],
+        }, ct));
+
+    private JsonObject EndorsementRef(string documentGuid, string enrolledAt) => new()
+    {
+        ["DocumentGUID"] = documentGuid,
+        ["TaxIdCedente"] = _taxid,
+        ["FechaHora"]    = enrolledAt,
+    };
+
+    private async Task<JsonElement> EndorsementAsync(string operation, JsonObject data, CancellationToken ct) =>
+        CheckResponse(await PostAsync(
+            "/Endoso", new JsonObject { ["Operacion"] = operation, ["EndosoData"] = data }, ct: ct));
+
+    /// <summary>
     /// Cancel a DTE.
     /// </summary>
     /// <param name="authNumber">Authorization UUID of the DTE to cancel.</param>

@@ -23,6 +23,8 @@ import {
   buildFcam,
   buildNdeb,
   buildNcre,
+  buildNev,
+  TRANSPORT_FIELDS,
   buildFesp,
   buildRdon,
   buildFpeq,
@@ -658,6 +660,89 @@ export class DigifactClient {
     const payload = buildNdeb(this.taxid, sellerName, sellerAddress, buyerObj, items, origin, reason, { afiliacion: this.afiliacionIva, tipoFrase, escenario, frases: effFrases });
     const data = await this._certify(payload, opts);
     return DteResult.fromResponse(data);
+  }
+
+  /**
+   * Emit a NEV (Nota de Envío) with the goods transport complement (TRASMER).
+   * @param {string|object} buyer  NIT, CUI or explicit buyer; Digifact rejects "CF" for NEV.
+   * @param {Array<object>} items
+   * @param {object} transport  All required.
+   * @param {string} transport.carrier_id
+   * @param {'NIT'|'CUI'|'Extranjero'} transport.carrier_id_type
+   * @param {string} transport.carrier_name
+   * @param {string} transport.plate
+   * @param {string} transport.origin_address
+   * @param {string} transport.consignee_id
+   * @param {string} transport.consignee_name
+   * @param {string} transport.destination_address
+   * @param {string} transport.reason
+   * @param {object} [opts]  amount_str, observaciones, internal_reference, validate_internal_reference
+   * @returns {Promise<DteResult>}
+   */
+  async deliveryNote(buyer, items, transport, opts = {}) {
+    const missing = Object.keys(TRANSPORT_FIELDS).filter(field => !transport[field]);
+    if (missing.length) throw new DigifactValidationError(`transport is missing: ${missing.join(', ')}`);
+    const [sellerName, sellerAddress] = await this._getSellerInfo();
+    const buyerObj = await this._resolveBuyer(buyer);
+    const payload = buildNev(this.taxid, sellerName, sellerAddress, buyerObj, items, transport, {
+      afiliacion: this.afiliacionIva,
+      amountStr: opts.amount_str,
+      observaciones: opts.observaciones,
+    });
+    return DteResult.fromResponse(await this._certify(payload, opts));
+  }
+
+  // ── Endoso Electrónico ──────────────────────────────────────────────────────
+
+  /**
+   * Endorse (cede) a certified FCAM to an assignee.
+   *
+   * Keep `documentGuid` and `enrolledTimeStamp` from the response: the other endorsement
+   * methods need them. Digifact only offers it in the test environment so far.
+   * @param {string} authNumber
+   * @param {string} assigneeId
+   * @param {string} assigneeName
+   * @param {{contract_number?: string, contract_type?: string}} [opts]
+   * @returns {Promise<object>}
+   */
+  async endorse(authNumber, assigneeId, assigneeName, opts = {}) {
+    const [sellerName] = await this._getSellerInfo();
+    return this._endorsement('EMIT', {
+      NitCedente: this.taxid,
+      NombreCedente: sellerName,
+      IdCesionario: assigneeId,
+      NombreCesionario: assigneeName,
+      NumeroAutorizacionDTE: authNumber,
+      ...(opts.contract_number && { NumeroContrato: opts.contract_number }),
+      ...(opts.contract_type && { TipoContrato: opts.contract_type }),
+    });
+  }
+
+  /** Confirm the payment of an endorsement; `enrolledAt` is its `enrolledTimeStamp`. */
+  async confirmEndorsementPayment(documentGuid, enrolledAt) {
+    return this._endorsement('VALIDATE', this._endorsementRef(documentGuid, enrolledAt));
+  }
+
+  /** Cancel an endorsement; `enrolledAt` is its `enrolledTimeStamp`. */
+  async cancelEndorsement(documentGuid, enrolledAt, reason) {
+    return this._endorsement('CANCEL', { ...this._endorsementRef(documentGuid, enrolledAt), MotivoAnulacion: reason });
+  }
+
+  /** Get an endorsement and its signed XML; the date part of `enrolledTimeStamp` is enough. */
+  async getEndorsement(documentGuid, enrolledAt) {
+    const data = await this._send('GET', '/Endoso/', {
+      queryParams: { documentGuid, fecha: enrolledAt.slice(0, 10) },
+    });
+    return this._checkResponse(data);
+  }
+
+  _endorsementRef(documentGuid, enrolledAt) {
+    return { DocumentGUID: documentGuid, TaxIdCedente: this.taxid, FechaHora: enrolledAt };
+  }
+
+  async _endorsement(operation, endosoData) {
+    const data = await this._send('POST', '/Endoso', { body: { Operacion: operation, EndosoData: endosoData } });
+    return this._checkResponse(data);
   }
 
   /**

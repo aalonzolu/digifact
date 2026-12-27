@@ -799,6 +799,97 @@ class DigifactClient
     }
 
     /**
+     * Emit a NEV (Nota de Envío) with the goods transport complement (TRASMER).
+     *
+     * @param string|array $buyer NIT, CUI or explicit buyer; Digifact rejects "CF" for NEV
+     * @param array{carrier_id: string, carrier_id_type: string, carrier_name: string, plate: string,
+     *              origin_address: string, consignee_id: string, consignee_name: string,
+     *              destination_address: string, reason: string} $transport carrier_id_type is "NIT", "CUI" or "Extranjero"
+     * @param array $opts amount_str, observaciones, internal_reference, validate_internal_reference
+     */
+    public function deliveryNote(string|array $buyer, array $items, array $transport, array $opts = []): DteResult
+    {
+        $missing = array_filter(
+            array_keys(DteBuilder::TRANSPORT_FIELDS),
+            fn(string $field): bool => empty($transport[$field])
+        );
+        if ($missing) {
+            throw new DigifactValidationException('transport is missing: ' . implode(', ', $missing));
+        }
+        [$sellerName, $sellerAddress] = $this->getSellerInfo();
+        $payload = DteBuilder::buildNev(
+            $this->taxid, $sellerName, $sellerAddress, $this->resolveBuyer($buyer), $items, $transport,
+            $this->afiliacionIva, $opts['amount_str'] ?? '', $opts['observaciones'] ?? '-'
+        );
+        return DteResult::fromArray($this->certify($payload, $opts));
+    }
+
+    // ── Endoso Electrónico ────────────────────────────────────────────────────
+
+    /**
+     * Endorse (cede) a certified FCAM to an assignee.
+     *
+     * Keep documentGuid and enrolledTimeStamp from the response: the other endorsement methods
+     * need them. Digifact only offers it in the test environment so far.
+     *
+     * @param array{contract_number?: string, contract_type?: string} $opts
+     */
+    public function endorse(string $authNumber, string $assigneeId, string $assigneeName, array $opts = []): array
+    {
+        [$sellerName] = $this->getSellerInfo();
+        return $this->endorsement('EMIT', [
+            'NitCedente'            => $this->taxid,
+            'NombreCedente'         => $sellerName,
+            'IdCesionario'          => $assigneeId,
+            'NombreCesionario'      => $assigneeName,
+            'NumeroAutorizacionDTE' => $authNumber,
+        ] + array_filter([
+            'NumeroContrato' => $opts['contract_number'] ?? '',
+            'TipoContrato'   => $opts['contract_type'] ?? '',
+        ]));
+    }
+
+    /**
+     * Confirm the payment of an endorsement; $enrolledAt is its enrolledTimeStamp.
+     */
+    public function confirmEndorsementPayment(string $documentGuid, string $enrolledAt): array
+    {
+        return $this->endorsement('VALIDATE', $this->endorsementRef($documentGuid, $enrolledAt));
+    }
+
+    /**
+     * Cancel an endorsement; $enrolledAt is its enrolledTimeStamp.
+     */
+    public function cancelEndorsement(string $documentGuid, string $enrolledAt, string $reason): array
+    {
+        return $this->endorsement(
+            'CANCEL',
+            $this->endorsementRef($documentGuid, $enrolledAt) + ['MotivoAnulacion' => $reason]
+        );
+    }
+
+    /**
+     * Get an endorsement and its signed XML; the date part of enrolledTimeStamp is enough.
+     */
+    public function getEndorsement(string $documentGuid, string $enrolledAt): array
+    {
+        return $this->checkResponse($this->get('/Endoso/', [
+            'documentGuid' => $documentGuid,
+            'fecha'        => substr($enrolledAt, 0, 10),
+        ]));
+    }
+
+    private function endorsementRef(string $documentGuid, string $enrolledAt): array
+    {
+        return ['DocumentGUID' => $documentGuid, 'TaxIdCedente' => $this->taxid, 'FechaHora' => $enrolledAt];
+    }
+
+    private function endorsement(string $operation, array $data): array
+    {
+        return $this->checkResponse($this->post('/Endoso', ['Operacion' => $operation, 'EndosoData' => $data]));
+    }
+
+    /**
      * Cancel a DTE.
      *
      * @param string $issueDateTime Format "YYYY-MM-DD HH:MM:SS"

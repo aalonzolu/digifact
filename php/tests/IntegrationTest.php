@@ -716,6 +716,25 @@ class IntegrationTest extends TestCase
         echo "\n  RECI auth: " . $result->authNumber;
     }
 
+    public function testEmitNev(): void
+    {
+        $result = $this->requireClient()->deliveryNote('77454820', [
+            ['description' => 'Caja de producto', 'qty' => 2, 'price' => 100.00],
+        ], [
+            'carrier_id' => '77454820',
+            'carrier_id_type' => 'NIT',
+            'carrier_name' => 'TRANSPORTES DEMO',
+            'plate' => 'C123BCD',
+            'origin_address' => 'BODEGA ZONA 12, GUATEMALA',
+            'consignee_id' => '77454820',
+            'consignee_name' => 'CONSIGNATARIO DEMO',
+            'destination_address' => 'ZONA 10, GUATEMALA',
+            'reason' => 'Traslado entre bodegas',
+        ]);
+        $this->assertNotEmpty($result->authNumber);
+        echo "\n  NEV auth: " . $result->authNumber;
+    }
+
     public function testCancelAndNcredTotal(): void
     {
         $client = $this->requireClient();

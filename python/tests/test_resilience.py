@@ -7,7 +7,13 @@ from collections import defaultdict, deque
 
 import requests
 
-from digifact_sdk import DigifactApiError, DigifactAuthError, DigifactClient, DigifactDuplicateReferenceError
+from digifact_sdk import (
+    DigifactApiError,
+    DigifactAuthError,
+    DigifactClient,
+    DigifactDuplicateReferenceError,
+    DigifactValidationError,
+)
 from digifact_sdk.builder import ADENDA_CODE_STD
 
 REFERENCE = "0F8FAD5B-D9CB-469F-A165-70867728950E"
@@ -22,6 +28,22 @@ CERTIFIED = {
     "enrolledTimeStamp": "2026-11-03T10:00:02",
     "additionalInfo": {"acuseReciboSAT": "ACEPTADO"},
 }
+
+
+TRANSPORT = {
+    "carrier_id": "77454820",
+    "carrier_id_type": "NIT",
+    "carrier_name": "TRANSPORTES DEMO",
+    "plate": "C123BCD",
+    "origin_address": "BODEGA ZONA 12, GUATEMALA",
+    "consignee_id": "77454820",
+    "consignee_name": "CONSIGNATARIO DEMO",
+    "destination_address": "ZONA 10, GUATEMALA",
+    "reason": "Traslado entre bodegas",
+}
+EXPLICIT_BUYER = {"taxid": "77454820", "name": "CLIENTE DEMO"}
+ENDORSEMENT_GUID = "80733B97-53BD-4470-A7B5-48086B6EA317"
+ENROLLED_AT = "2026-11-18T18:09:38"
 
 
 def response(status: int, body: dict | str) -> requests.Response:
@@ -266,6 +288,93 @@ class TestGlobalErrorUnit(unittest.TestCase):
         )
 
         self.assertEqual(error.code_error, "REF-003")
+
+
+class TestDeliveryNoteUnit(unittest.TestCase):
+    def test_nev_carries_the_transport_complement_without_taxes_or_frases(self):
+        session = FakeSession().on("post", "/v2/transform/nuc_json", response(200, CERTIFIED))
+
+        a_client(session).delivery_note(EXPLICIT_BUYER, ITEMS, TRANSPORT, internal_reference=REFERENCE)
+
+        payload = session.calls_to("post", "/v2/transform/nuc_json")[-1]["json"]
+        complement, adenda = payload["AdditionalDocumentInfo"]["AdditionalInfo"]
+        self.assertEqual(payload["Header"]["DocType"], "NEV")
+        self.assertEqual((complement["Code"], complement["Type"]), ("TRASMER", "COMPLEMENTO"))
+        self.assertEqual(
+            [(info["Name"], info["Value"]) for info in complement["AditionalInfo"]],
+            [
+                ("IDTransportista", "77454820"),
+                ("TipoDocumentoIdentificacion", "NIT"),
+                ("NombreTransportista", "TRANSPORTES DEMO"),
+                ("Placa", "C123BCD"),
+                ("DireccionProcedencia", "BODEGA ZONA 12, GUATEMALA"),
+                ("NITCUIConsignatario", "77454820"),
+                ("NombreConsignatario", "CONSIGNATARIO DEMO"),
+                ("DireccionDestino", "ZONA 10, GUATEMALA"),
+                ("Motivo", "Traslado entre bodegas"),
+            ],
+        )
+        self.assertEqual(adenda["Code"], REFERENCE)
+        self.assertEqual(payload["Items"][0]["Type"], "Bien")
+        self.assertIsNone(payload["Items"][0]["Taxes"])
+        self.assertNotIn("TipoFrase", json.dumps(payload["Seller"]))
+
+    def test_incomplete_transport_is_rejected_before_sending(self):
+        session = FakeSession()
+
+        with self.assertRaisesRegex(DigifactValidationError, "plate, reason"):
+            a_client(session).delivery_note(EXPLICIT_BUYER, ITEMS, {**TRANSPORT, "plate": "", "reason": ""})
+        self.assertEqual(session.calls, [])
+
+
+class TestEndorsementUnit(unittest.TestCase):
+    def setUp(self) -> None:
+        self.session = (
+            FakeSession()
+            .on("post", "/Endoso", response(200, {"code": 1, "documentGuid": ENDORSEMENT_GUID}))
+            .on("get", "/Endoso/", response(200, {"code": 1, "signedXml": "PD94"}))
+        )
+        self.client = a_client(self.session)
+
+    def sent(self) -> dict:
+        return self.session.calls_to("post", "/Endoso")[-1]["json"]
+
+    def test_endorse_sends_the_dte_and_the_assignee(self):
+        result = self.client.endorse("AAAA", "14940981", "CESIONARIO", contract_number="C-1")
+
+        self.assertEqual(result["documentGuid"], ENDORSEMENT_GUID)
+        self.assertEqual(self.sent(), {
+            "Operacion": "EMIT",
+            "EndosoData": {
+                "NitCedente": "12345678",
+                "NombreCedente": "EMPRESA DEMO, SOCIEDAD ANONIMA",
+                "IdCesionario": "14940981",
+                "NombreCesionario": "CESIONARIO",
+                "NumeroAutorizacionDTE": "AAAA",
+                "NumeroContrato": "C-1",
+            },
+        })
+
+    def test_confirm_and_cancel_reference_the_endorsement(self):
+        reference = {"DocumentGUID": ENDORSEMENT_GUID, "TaxIdCedente": "12345678", "FechaHora": ENROLLED_AT}
+
+        self.client.confirm_endorsement_payment(ENDORSEMENT_GUID, ENROLLED_AT)
+        self.assertEqual(self.sent(), {"Operacion": "VALIDATE", "EndosoData": reference})
+
+        self.client.cancel_endorsement(ENDORSEMENT_GUID, ENROLLED_AT, "Error")
+        self.assertEqual(self.sent(), {"Operacion": "CANCEL", "EndosoData": {**reference, "MotivoAnulacion": "Error"}})
+
+    def test_get_endorsement_queries_by_day(self):
+        self.assertEqual(self.client.get_endorsement(ENDORSEMENT_GUID, ENROLLED_AT)["signedXml"], "PD94")
+
+        params = self.session.calls_to("get", "/Endoso/")[-1]["params"]
+        self.assertEqual(params, {"documentGuid": ENDORSEMENT_GUID, "fecha": "2026-11-18"})
+
+    def test_rejection_keeps_the_message_of_digifact(self):
+        session = FakeSession().on("post", "/Endoso", response(400, {"code": 9033, "message": "El NIT cuenta con omisos."}))
+
+        with self.assertRaisesRegex(DigifactApiError, "El NIT cuenta con omisos."):
+            a_client(session).endorse("AAAA", "14940981", "CESIONARIO")
 
 
 class TestFindByInternalReferenceUnit(unittest.TestCase):

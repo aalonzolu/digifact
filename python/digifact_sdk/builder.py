@@ -14,7 +14,19 @@ from typing import Any
 from .tax import LineCalc, FuelLineCalc, InvoiceTotals, fmt, gt_now
 
 # ── No-IVA document types ─────────────────────────────────────────────────────
-NO_IVA_TYPES = {"FPEQ", "NABN", "RDON", "RECI"}
+NO_IVA_TYPES = {"FPEQ", "NABN", "RDON", "RECI", "NEV"}
+
+TRANSPORT_FIELDS = {
+    "carrier_id": "IDTransportista",
+    "carrier_id_type": "TipoDocumentoIdentificacion",
+    "carrier_name": "NombreTransportista",
+    "plate": "Placa",
+    "origin_address": "DireccionProcedencia",
+    "consignee_id": "NITCUIConsignatario",
+    "consignee_name": "NombreConsignatario",
+    "destination_address": "DireccionDestino",
+    "reason": "Motivo",
+}
 
 # ── ADENDA codes ──────────────────────────────────────────────────────────────
 ADENDA_CODE_STD = "FRONT-263C-444B-89BA-6F87EC1330C0"
@@ -176,7 +188,7 @@ def default_frase(doc_type: str, afiliacion: str = "GEN") -> tuple[str, str] | N
     Callers can override any default via explicit parameters.
     """
     afi = (afiliacion or "GEN").upper()
-    if doc_type == "FESP":
+    if doc_type in ("FESP", "NEV"):
         return None
     if doc_type == "FPEQ":
         return ("2", "1")
@@ -503,6 +515,42 @@ def build_fact(
         "Totals": _build_totals(totals, taxable=taxable),
         "AdditionalDocumentInfo": adenda,
     }
+    return payload
+
+
+def build_nev(
+    taxid: str,
+    seller_name: str,
+    seller_address: str,
+    buyer: dict,
+    items: list[dict],
+    transport: dict,
+    *,
+    afiliacion: str = "GEN",
+    amount_str: str = "",
+    observaciones: str = "-",
+) -> dict:
+    """Build a NEV (Nota de Envío) with its TRASMER complement — goods only, no IVA, no frases."""
+    goods = [{**item, "type": "Bien"} for item in items]
+    payload = build_fact(
+        taxid,
+        seller_name,
+        seller_address,
+        buyer,
+        goods,
+        doc_type="NEV",
+        afiliacion=afiliacion,
+        amount_str=amount_str,
+        observaciones=observaciones,
+    )
+    complement = {
+        "Code": "TRASMER",
+        "Type": "COMPLEMENTO",
+        "AditionalInfo": [
+            {"Name": name, "Data": None, "Value": str(transport[field])} for field, name in TRANSPORT_FIELDS.items()
+        ],
+    }
+    payload["AdditionalDocumentInfo"]["AdditionalInfo"].insert(0, complement)
     return payload
 
 

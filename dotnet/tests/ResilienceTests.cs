@@ -377,6 +377,114 @@ public class ErrorClassificationTests
     }
 }
 
+public class DeliveryNoteTests
+{
+    private static TransportDetails Transport(string plate = "C123BCD") => new()
+    {
+        CarrierId = "77454820",
+        CarrierIdType = "NIT",
+        CarrierName = "TRANSPORTES DEMO",
+        Plate = plate,
+        OriginAddress = "BODEGA ZONA 12, GUATEMALA",
+        ConsigneeId = "77454820",
+        ConsigneeName = "CONSIGNATARIO DEMO",
+        DestinationAddress = "ZONA 10, GUATEMALA",
+        Reason = "Traslado entre bodegas",
+    };
+
+    private static readonly BuyerDetails Buyer = BuyerDetails.FromNit("77454820", "CLIENTE DEMO");
+
+    [Fact]
+    public async Task Nev_CarriesTheTransportComplementWithoutTaxesOrFrases()
+    {
+        var fake = new FakeDigifact().On(HttpMethod.Post, Resilience.Certify, (200, Resilience.Certified));
+        using var client = Resilience.AClient(fake);
+
+        await client.DeliveryNoteAsync(Buyer, Resilience.Items, Transport());
+
+        var payload = fake.CallsTo(HttpMethod.Post, Resilience.Certify).Last().Json;
+        var complement = Resilience.Entries(payload)[0];
+        Assert.Equal("NEV", (string?)payload["Header"]!["DocType"]);
+        Assert.Equal("TRASMER", (string?)complement["Code"]);
+        Assert.Equal(new[]
+        {
+            "IDTransportista=77454820",
+            "TipoDocumentoIdentificacion=NIT",
+            "NombreTransportista=TRANSPORTES DEMO",
+            "Placa=C123BCD",
+            "DireccionProcedencia=BODEGA ZONA 12, GUATEMALA",
+            "NITCUIConsignatario=77454820",
+            "NombreConsignatario=CONSIGNATARIO DEMO",
+            "DireccionDestino=ZONA 10, GUATEMALA",
+            "Motivo=Traslado entre bodegas",
+        }, complement["AditionalInfo"]!.AsArray().Select(info => $"{info!["Name"]}={info["Value"]}"));
+        Assert.Equal("Bien", (string?)payload["Items"]![0]!["Type"]);
+        Assert.Null(payload["Items"]![0]!["Taxes"]);
+        Assert.DoesNotContain("TipoFrase", payload["Seller"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task IncompleteTransport_IsRejectedBeforeSending()
+    {
+        using var client = Resilience.AClient(new FakeDigifact());
+
+        var error = await Assert.ThrowsAsync<DigifactValidationException>(() =>
+            client.DeliveryNoteAsync(Buyer, Resilience.Items, Transport(plate: "")));
+        Assert.Contains("Plate", error.Message);
+    }
+}
+
+public class EndorsementTests
+{
+    private const string Guid = "80733B97-53BD-4470-A7B5-48086B6EA317";
+    private const string EnrolledAt = "2026-11-18T18:09:38";
+    private const string Reference =
+        "\"DocumentGUID\":\"" + Guid + "\",\"TaxIdCedente\":\"12345678\",\"FechaHora\":\"" + EnrolledAt + "\"";
+
+    private static async Task<SentRequest> SentBy(HttpMethod method, string path, Func<DigifactClient, Task> call)
+    {
+        var fake = new FakeDigifact().On(method, path, (200, new { code = 1 }));
+        using var client = Resilience.AClient(fake);
+        await call(client);
+        return Assert.Single(fake.Calls);
+    }
+
+    [Fact]
+    public async Task Endorse_SendsTheDteAndTheAssignee()
+    {
+        var sent = await SentBy(HttpMethod.Post, "/Endoso",
+            client => client.EndorseAsync("AAAA", "14940981", "CESIONARIO", contractNumber: "C-1"));
+
+        Assert.Equal(
+            "{\"Operacion\":\"EMIT\",\"EndosoData\":{\"NitCedente\":\"12345678\","
+            + "\"NombreCedente\":\"EMPRESA DEMO, SOCIEDAD ANONIMA\",\"IdCesionario\":\"14940981\","
+            + "\"NombreCesionario\":\"CESIONARIO\",\"NumeroAutorizacionDTE\":\"AAAA\",\"NumeroContrato\":\"C-1\"}}",
+            sent.Body);
+    }
+
+    [Fact]
+    public async Task ConfirmAndCancel_ReferenceTheEndorsement()
+    {
+        var confirm = await SentBy(HttpMethod.Post, "/Endoso",
+            client => client.ConfirmEndorsementPaymentAsync(Guid, EnrolledAt));
+        var cancel = await SentBy(HttpMethod.Post, "/Endoso",
+            client => client.CancelEndorsementAsync(Guid, EnrolledAt, "Error"));
+
+        Assert.Equal("{\"Operacion\":\"VALIDATE\",\"EndosoData\":{" + Reference + "}}", confirm.Body);
+        Assert.Equal(
+            "{\"Operacion\":\"CANCEL\",\"EndosoData\":{" + Reference + ",\"MotivoAnulacion\":\"Error\"}}", cancel.Body);
+    }
+
+    [Fact]
+    public async Task GetEndorsement_QueriesByDay()
+    {
+        var sent = await SentBy(HttpMethod.Get, "/Endoso/", client => client.GetEndorsementAsync(Guid, EnrolledAt));
+
+        Assert.Equal(Guid, sent.Query("documentGuid"));
+        Assert.Equal("2026-11-18", sent.Query("fecha"));
+    }
+}
+
 public class GlobalErrorTests
 {
     private const string TooOldMessage = "La fecha de emisión supera el plazo permitido para certificar.";

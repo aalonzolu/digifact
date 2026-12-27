@@ -395,6 +395,43 @@ Todos los métodos de emisión devuelven `DteResult` con `result.auth_number`, `
 - **`items`**: lista de dicts con `description` (str, req), `price` (float/Decimal, req), `qty` (1), `type` (`"Servicio"`/`"Bien"`), `unit_of_measure` (`"UNI"`), `discount` (opcional).
 - **`origin`** (NCRE/NDEB): `{"auth_number": ..., "date": "YYYY-MM-DD", "series": ..., "number": ...}`.
 
+## Nota de envío (NEV)
+
+Lleva el complemento Traslado de Mercancías, que SAT exige. Todos los datos de transporte son obligatorios.
+
+```python
+nev = client.delivery_note("77454820", [{"description": "Caja", "qty": 2, "price": 100}], {
+    "carrier_id": "77454820",
+    "carrier_id_type": "NIT",
+    "carrier_name": "TRANSPORTES DEMO",
+    "plate": "C123BCD",
+    "origin_address": "BODEGA ZONA 12, GUATEMALA",
+    "consignee_id": "77454820",
+    "consignee_name": "CONSIGNATARIO DEMO",
+    "destination_address": "ZONA 10, GUATEMALA",
+    "reason": "Traslado entre bodegas",
+})
+```
+
+- `carrier_id_type` es `NIT`, `CUI` o `Extranjero`.
+- No admite receptor `CF`. El SDK la envía sin IVA ni frases y con los ítems como `Bien`.
+
+## Endoso Electrónico
+
+Cede una factura cambiaria (FCAM) ya certificada. Digifact **sólo lo tiene en el ambiente de pruebas** por ahora.
+
+```python
+endoso = client.endorse(fcam.auth_number, "14940981", "CESIONARIO, S.A.")
+guid, fecha = endoso["documentGuid"], endoso["enrolledTimeStamp"]
+
+client.get_endorsement(guid, fecha)                    # signedXml en base64
+client.confirm_endorsement_payment(guid, fecha)        # confirma el pago
+client.cancel_endorsement(guid, fecha, "Error en datos")  # o lo anula
+```
+
+Guarda `documentGuid` y `enrolledTimeStamp` de la respuesta: son del endoso, no del DTE, y las demás operaciones los piden.
+Los rechazos llegan como error de API con el código `9033` y el motivo en el mensaje.
+
 ## Emisión sin duplicados (referencia interna)
 
 Digifact guarda una referencia interna por DTE (el `Code` de la ADENDA). Con `validate_internal_reference=True`

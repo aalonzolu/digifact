@@ -675,6 +675,101 @@ describe('Unit: token renewal', () => {
   });
 });
 
+const TRANSPORT = {
+  carrier_id: '77454820',
+  carrier_id_type: 'NIT',
+  carrier_name: 'TRANSPORTES DEMO',
+  plate: 'C123BCD',
+  origin_address: 'BODEGA ZONA 12, GUATEMALA',
+  consignee_id: '77454820',
+  consignee_name: 'CONSIGNATARIO DEMO',
+  destination_address: 'ZONA 10, GUATEMALA',
+  reason: 'Traslado entre bodegas',
+};
+
+describe('Unit: delivery note', () => {
+  const BUYER = { taxid: '77454820', name: 'CLIENTE DEMO' };
+  const ITEMS = [{ description: 'Caja', qty: 1, price: 100 }];
+
+  test('NEV carries the transport complement without taxes or frases', async () => {
+    let sent;
+    const client = aClient();
+    client._certify = async (payload) => { sent = payload; return { code: 1, authNumber: 'X' }; };
+
+    await client.deliveryNote(BUYER, ITEMS, TRANSPORT);
+
+    const [complement] = sent.AdditionalDocumentInfo.AdditionalInfo;
+    assert.equal(sent.Header.DocType, 'NEV');
+    assert.equal(complement.Code, 'TRASMER');
+    assert.deepEqual(complement.AditionalInfo.map(info => [info.Name, info.Value]), [
+      ['IDTransportista', '77454820'],
+      ['TipoDocumentoIdentificacion', 'NIT'],
+      ['NombreTransportista', 'TRANSPORTES DEMO'],
+      ['Placa', 'C123BCD'],
+      ['DireccionProcedencia', 'BODEGA ZONA 12, GUATEMALA'],
+      ['NITCUIConsignatario', '77454820'],
+      ['NombreConsignatario', 'CONSIGNATARIO DEMO'],
+      ['DireccionDestino', 'ZONA 10, GUATEMALA'],
+      ['Motivo', 'Traslado entre bodegas'],
+    ]);
+    assert.equal(sent.Items[0].Type, 'Bien');
+    assert.equal(sent.Items[0].Taxes, null);
+    assert.ok(!JSON.stringify(sent.Seller).includes('TipoFrase'));
+  });
+
+  test('incomplete transport is rejected before sending', async () => {
+    await assert.rejects(
+      aClient().deliveryNote(BUYER, ITEMS, { ...TRANSPORT, plate: '', reason: '' }),
+      /transport is missing: plate, reason/,
+    );
+  });
+});
+
+describe('Unit: endorsement', () => {
+  const GUID = '80733B97-53BD-4470-A7B5-48086B6EA317';
+  const ENROLLED_AT = '2026-11-18T18:09:38';
+  const REFERENCE_DATA = { DocumentGUID: GUID, TaxIdCedente: '12345678', FechaHora: ENROLLED_AT };
+
+  const sentBy = async (call) => {
+    let sent;
+    const client = aClient();
+    client._send = async (method, path, options) => { sent = { method, path, ...options }; return { code: 1 }; };
+    await call(client);
+    return sent;
+  };
+
+  test('endorse sends the DTE and the assignee', async () => {
+    const { path, body } = await sentBy(c => c.endorse('AAAA', '14940981', 'CESIONARIO', { contract_number: 'C-1' }));
+
+    assert.equal(path, '/Endoso');
+    assert.deepEqual(body, {
+      Operacion: 'EMIT',
+      EndosoData: {
+        NitCedente: '12345678',
+        NombreCedente: 'EMPRESA DEMO, SOCIEDAD ANONIMA',
+        IdCesionario: '14940981',
+        NombreCesionario: 'CESIONARIO',
+        NumeroAutorizacionDTE: 'AAAA',
+        NumeroContrato: 'C-1',
+      },
+    });
+  });
+
+  test('confirm and cancel reference the endorsement', async () => {
+    assert.deepEqual((await sentBy(c => c.confirmEndorsementPayment(GUID, ENROLLED_AT))).body,
+      { Operacion: 'VALIDATE', EndosoData: REFERENCE_DATA });
+    assert.deepEqual((await sentBy(c => c.cancelEndorsement(GUID, ENROLLED_AT, 'Error'))).body,
+      { Operacion: 'CANCEL', EndosoData: { ...REFERENCE_DATA, MotivoAnulacion: 'Error' } });
+  });
+
+  test('getEndorsement queries by day', async () => {
+    const { method, path, queryParams } = await sentBy(c => c.getEndorsement(GUID, ENROLLED_AT));
+
+    assert.deepEqual([method, path], ['GET', '/Endoso/']);
+    assert.deepEqual(queryParams, { documentGuid: GUID, fecha: '2026-11-18' });
+  });
+});
+
 describe('Unit: global error catalogue', () => {
   const ITEMS = [{ description: 'Servicio', qty: 1, price: 100 }];
   const TOO_OLD = {
@@ -928,6 +1023,16 @@ if (SKIP) {
       ], { doc_type: 'NABN' });
       assert.ok(result.authNumber);
       console.log(`  NABN auth: ${result.authNumber}`);
+    });
+  });
+
+  describe('Integration: NEV', () => {
+    test('emit NEV', async () => {
+      const result = await CLIENT.deliveryNote('77454820', [
+        { description: 'Caja de producto', qty: 2, price: 100 },
+      ], TRANSPORT);
+      assert.ok(result.authNumber);
+      console.log(`  NEV auth: ${result.authNumber}`);
     });
   });
 

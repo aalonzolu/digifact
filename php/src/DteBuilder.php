@@ -14,7 +14,19 @@ namespace Digifact\Fel;
  */
 class DteBuilder
 {
-    private const NO_IVA_TYPES = ['FPEQ', 'NABN', 'RDON', 'RECI'];
+    private const NO_IVA_TYPES = ['FPEQ', 'NABN', 'RDON', 'RECI', 'NEV'];
+
+    public const TRANSPORT_FIELDS = [
+        'carrier_id'          => 'IDTransportista',
+        'carrier_id_type'     => 'TipoDocumentoIdentificacion',
+        'carrier_name'        => 'NombreTransportista',
+        'plate'               => 'Placa',
+        'origin_address'      => 'DireccionProcedencia',
+        'consignee_id'        => 'NITCUIConsignatario',
+        'consignee_name'      => 'NombreConsignatario',
+        'destination_address' => 'DireccionDestino',
+        'reason'              => 'Motivo',
+    ];
     private const ADENDA_CODE_STD = 'FRONT-263C-444B-89BA-6F87EC1330C0';
     private const ADENDA_CODE_ALT = 'FRONT-67C1-4545-BA1E-AA3C115E18D6';
     private const ALT_ADENDA_TYPES = ['NABN', 'RDON', 'RECI'];
@@ -188,7 +200,8 @@ class DteBuilder
         $afi = strtoupper($afiliacion);
         switch ($docType) {
             case 'FESP':
-                return null; // FESP does not carry frases
+            case 'NEV':
+                return null;
             case 'FPEQ':
                 return ['2', '1']; // Pequeño Contribuyente
             case 'RDON':
@@ -1135,5 +1148,35 @@ class DteBuilder
             ],
             'AdditionalDocumentInfo' => self::buildFuelAdenda(),
         ];
+    }
+
+    /**
+     * NEV (Nota de Envío) with its TRASMER complement: goods only, no IVA, no frases.
+     */
+    public static function buildNev(
+        string $taxid,
+        string $sellerName,
+        string $sellerAddress,
+        array $buyer,
+        array $items,
+        array $transport,
+        string $afiliacion = 'GEN',
+        string $amountStr = '',
+        string $observaciones = '-'
+    ): array {
+        $goods = array_map(fn(array $item): array => ['type' => 'Bien'] + $item, $items);
+        $payload = self::buildFact(
+            $taxid, $sellerName, $sellerAddress, $buyer, $goods, 'NEV', $afiliacion,
+            amountStr: $amountStr, observaciones: $observaciones
+        );
+        $info = [];
+        foreach (self::TRANSPORT_FIELDS as $field => $name) {
+            $info[] = ['Name' => $name, 'Data' => null, 'Value' => (string)$transport[$field]];
+        }
+        array_unshift(
+            $payload['AdditionalDocumentInfo']['AdditionalInfo'],
+            ['Code' => 'TRASMER', 'Type' => 'COMPLEMENTO', 'AditionalInfo' => $info]
+        );
+        return $payload;
     }
 }

@@ -14,7 +14,7 @@ namespace Digifact.Fel;
 internal static class DteBuilder
 {
     private static readonly HashSet<string> NoIvaTypes =
-        new(StringComparer.OrdinalIgnoreCase) { "FPEQ", "NABN", "RDON", "RECI" };
+        new(StringComparer.OrdinalIgnoreCase) { "FPEQ", "NABN", "RDON", "RECI", "NEV" };
 
     private static readonly HashSet<string> AltAdendaTypes =
         new(StringComparer.OrdinalIgnoreCase) { "NABN", "RDON", "RECI" };
@@ -88,7 +88,7 @@ internal static class DteBuilder
         var af = (afiliacion ?? "GEN").ToUpperInvariant();
         return dt switch
         {
-            "FESP" => null,
+            "FESP" or "NEV" => null,
             "FPEQ" => ("2", "1"),
             "RDON" => ("4", "4"),
             "RECI" => ("4", "5"),
@@ -452,6 +452,27 @@ internal static class DteBuilder
             ["Totals"] = BuildTotals(grandTotal, totalIva, taxable),
             ["AdditionalDocumentInfo"] = BuildAdenda(docType, amt, items.Count, observaciones),
         };
+    }
+
+    /// <summary>NEV (Nota de Envío) with its TRASMER complement: goods only, no IVA, no frases.</summary>
+    internal static JsonObject BuildNev(
+        string taxid, string sellerName, string sellerAddress, JsonObject buyer,
+        IReadOnlyList<LineItem> items, TransportDetails transport, string afiliacion = "GEN")
+    {
+        var payload = BuildFact(taxid, sellerName, sellerAddress, buyer, items, "NEV", afiliacion);
+        foreach (var item in payload["Items"]!.AsArray())
+            item!["Type"] = "Bien";
+
+        var info = new JsonArray();
+        foreach (var (_, name, value) in transport.ToFields())
+            info.Add(new JsonObject { ["Name"] = name, ["Data"] = (JsonNode?)null, ["Value"] = value });
+        payload["AdditionalDocumentInfo"]!["AdditionalInfo"]!.AsArray().Insert(0, new JsonObject
+        {
+            ["Code"] = "TRASMER",
+            ["Type"] = "COMPLEMENTO",
+            ["AditionalInfo"] = info,
+        });
+        return payload;
     }
 
     internal static JsonObject BuildFcam(

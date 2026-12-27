@@ -714,6 +714,28 @@ class TestRECI(unittest.TestCase):
 
 
 @unittest.skipIf(SKIP, SKIP_REASON)
+class TestNEV(unittest.TestCase):
+    def test_nev(self):
+        result = _client().delivery_note(
+            "77454820",
+            [{"description": "Caja de producto", "qty": 2, "price": 100.00}],
+            {
+                "carrier_id": "77454820",
+                "carrier_id_type": "NIT",
+                "carrier_name": "TRANSPORTES DEMO",
+                "plate": "C123BCD",
+                "origin_address": "BODEGA ZONA 12, GUATEMALA",
+                "consignee_id": "77454820",
+                "consignee_name": "CONSIGNATARIO DEMO",
+                "destination_address": "ZONA 10, GUATEMALA",
+                "reason": "Traslado entre bodegas",
+            },
+        )
+        self.assertTrue(result.auth_number)
+        print(f"\n  NEV auth: {result.auth_number}")
+
+
+@unittest.skipIf(SKIP, SKIP_REASON)
 class TestCancelAndNcredTotal(unittest.TestCase):
     """Cancel a FACT CF and credit a FACT to a NIT (Digifact rejects ncredtotal for CF)."""
 
