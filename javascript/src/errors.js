@@ -2,13 +2,33 @@
  * Exceptions for the Digifact FEL JavaScript SDK.
  */
 
+// INT-003 is left out although Digifact's catalogue calls it retryable: it also answers "document not found".
+const RETRYABLE_CODE_ERRORS = new Set(['INT-001', 'INT-002', 'INT-004', 'GOV-001', 'GOV-002']);
+
+/** Certification answers `codeError`; cancellation answers `CodeError`. */
+function globalField(raw, name) {
+  return raw?.[name] || raw?.[name[0].toUpperCase() + name.slice(1)] || null;
+}
+
+function withGlobalMessage(message, raw) {
+  const codeError = globalField(raw, 'codeError');
+  return codeError ? `${message}\n\n[${codeError}] ${globalField(raw, 'messageGlobal') ?? ''}`.trimEnd() : message;
+}
+
+/**
+ * `codeError` (e.g. `"FEC-001"`), `messageGlobal` and `descriptionGlobal` come from Digifact's
+ * global error catalogue; they are `null` when the API omits them.
+ */
 export class DigifactError extends Error {
   constructor(message, code = null, raw = {}, { retryable = false } = {}) {
-    super(message);
+    super(withGlobalMessage(message, raw));
     this.name = 'DigifactError';
     this.code = code;
     this.raw = raw;
-    this.retryable = retryable;
+    this.codeError = globalField(raw, 'codeError');
+    this.messageGlobal = globalField(raw, 'messageGlobal');
+    this.descriptionGlobal = globalField(raw, 'descriptionGlobal');
+    this.retryable = retryable || RETRYABLE_CODE_ERRORS.has(this.codeError);
   }
 }
 
@@ -76,7 +96,7 @@ const HINTS = [
     hint: 'Este tipo de DTE no permite las frases indicadas. Para FESP no incluyas TipoFrase/Escenario en la sección Seller.',
   },
   {
-    keywords: ['FechaEmision', 'fecha'],
+    keywords: ['FechaEmision', 'formato de fecha'],
     hint: "Verifica el formato de fecha: debe ser 'YYYY-MM-DD HH:MM:SS' para cancelaciones y ncredtotal, " +
           "o 'YYYY-MM-DDTHH:MM:SS-06:00' para IssuedDateTime.",
   },

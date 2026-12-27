@@ -381,7 +381,7 @@ Todos los métodos de emisión devuelven `DteResult` con `result.auth_number`, `
 | `fuel_invoice()` | `fuel_invoice(buyer, items, *, tipo_frase=None, escenario=None, frases=None)` | FACT con complemento combustible (IVA + PETROLEO). |
 | `credit_note()` | `credit_note(buyer, items, origin, reason, *, tipo_frase=None, escenario=None)` | Nota de crédito (NCRE). |
 | `debit_note()` | `debit_note(buyer, items, origin, reason, *, tipo_frase=None, escenario=None)` | Nota de débito (NDEB). |
-| `credit_note_total()` | `credit_note_total(auth_number, issue_datetime, reason="...", reference="")` | Nota de crédito total. Devuelve `dict`. |
+| `credit_note_total()` | `credit_note_total(auth_number, issue_datetime, reason="...", reference="")` | Nota de crédito total. No admite facturas a `CF`. Devuelve `dict`. |
 | `cancel()` | `cancel(auth_number, receiver_id, issue_datetime, reason="Anulación")` | Anula un DTE. Devuelve `dict`. |
 | `lookup_nit()` | `lookup_nit(nit)` | Consulta SAT. Devuelve `{"nit","name","address","city","district","state"}`. |
 | `lookup_cui()` | `lookup_cui(cui)` | Consulta SAT por CUI (DPI). Devuelve `{"cui","name","status"}`. El nombre viene como `"APELLIDOS, NOMBRES"`, tal como lo registra SAT. |
@@ -415,8 +415,8 @@ except DigifactDuplicateReferenceError:
 
 * Sin `internal_reference` el payload no cambia: se envía la referencia fija de siempre con `NO_VALIDAR`.
 * NCRE, NDEB, FCAM, FESP y CCA reciben una ADENDA mínima con la referencia, junto a su complemento.
-* `SHARED_GETDTEINFO_BY_INTERNALID` y el error `9022` no están en la documentación de Digifact para
-  Guatemala, pero se verificaron en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
+* `SHARED_GETDTEINFO_BY_INTERNALID` no está en la documentación de Digifact para
+  Guatemala, pero se verificó en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
   `code` 3000 y `[9022]` en la descripción, y la consulta encuentra el DTE sin prefijo en `DATA2`.
 
 ## Token y reintentos
@@ -487,3 +487,26 @@ except DigifactValidationError as exc:
 except DigifactError as exc:
     print(f"Error del SDK: {exc}")
 ```
+
+### Código de error global
+
+Digifact clasifica sus errores en un [catálogo global](https://documentacion.digifact.com/gt/guias/catalogo-errores-globales). Usa `exc.code_error` para decidir qué hacer: en certificación,
+`exc.code` suele ser `3000` sin importar la causa.
+
+| | Contenido |
+|---|---|
+| `exc.code_error` | Código del catálogo, p. ej. `FEC-001`. |
+| `exc.message_global` | Mensaje legible. El SDK también lo agrega al final del mensaje de la excepción. |
+| `exc.description_global` | Detalle con el código original de SAT o Digifact, p. ej. `[FEC-001][FEL_INF300] …`. |
+
+Son nulos cuando la API no los envía (p. ej. si el NUC no cumple el esquema). `exc.retryable` también es verdadero para los
+códigos transitorios `INT-001`, `INT-002`, `INT-004`, `GOV-001` y `GOV-002`. `INT-003` queda fuera, aunque el catálogo lo
+marca como reintentable, porque Digifact también lo usa cuando el DTE no existe. Con `DIS-001` el DTE **sí** se certificó y
+sólo falló su envío: no lo emitas de nuevo.
+
+## Asistentes de IA
+
+- [llms.txt](https://raw.githubusercontent.com/aalonzolu/digifact/main/llms.txt): resumen de los SDKs para darle como contexto a
+  un asistente.
+- Servidor MCP de Digifact con la documentación de la API:
+  [cómo conectarlo](https://github.com/aalonzolu/digifact#asistentes-de-ia).

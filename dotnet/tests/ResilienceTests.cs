@@ -377,6 +377,78 @@ public class ErrorClassificationTests
     }
 }
 
+public class GlobalErrorTests
+{
+    private const string TooOldMessage = "La fecha de emisión supera el plazo permitido para certificar.";
+    private const string TooOldDescription = "[FEC-001][FEL_INF300] FEL_INF300";
+
+    private static async Task<DigifactApiException> ErrorOf(
+        string path, int status, object body, Func<DigifactClient, Task> call)
+    {
+        using var client = Resilience.AClient(new FakeDigifact().On(HttpMethod.Post, path, (status, body)));
+        return await Assert.ThrowsAsync<DigifactApiException>(() => call(client));
+    }
+
+    private static Task<DigifactApiException> CertifyError(object body) =>
+        ErrorOf(Resilience.Certify, 200, body, client => client.InvoiceAsync("CF", Resilience.Items));
+
+    [Fact]
+    public async Task CertificationError_ExposesTheGlobalFields()
+    {
+        var error = await CertifyError(new
+        {
+            code = 3000,
+            description = "[3022] - FEL_INF300",
+            codeError = "FEC-001",
+            messageGlobal = TooOldMessage,
+            descriptionGlobal = TooOldDescription,
+        });
+
+        Assert.Equal("FEC-001", error.CodeError);
+        Assert.Equal(TooOldMessage, error.MessageGlobal);
+        Assert.Equal(TooOldDescription, error.DescriptionGlobal);
+        Assert.Contains($"[FEC-001] {TooOldMessage}", error.Message);
+        Assert.False(error.Retryable);
+    }
+
+    [Fact]
+    public async Task TransientGlobalCode_IsRetryable()
+    {
+        Assert.True((await CertifyError(new { code = 3000, codeError = "GOV-001" })).Retryable);
+    }
+
+    [Fact]
+    public async Task ErrorWithoutGlobalFields()
+    {
+        var error = await CertifyError(new { code = 400, description = "No coincide con el esquema" });
+
+        Assert.Null(error.CodeError);
+        Assert.Null(error.MessageGlobal);
+    }
+
+    [Fact]
+    public async Task Cancellation_AnswersTheGlobalFieldsCapitalized()
+    {
+        var error = await ErrorOf("/CancelFelGT", 400,
+            new { Codigo = 3085, CodeError = "INT-003", MessageGlobal = "Recurso no disponible." },
+            client => client.CancelAsync("X", "CF", "2026-12-20 10:00:00"));
+
+        Assert.Equal("INT-003", error.CodeError);
+        Assert.Contains("Recurso no disponible.", error.Message);
+        Assert.False(error.Retryable);
+    }
+
+    [Fact]
+    public async Task RejectedTotalCreditNote_IsAnError()
+    {
+        var error = await ErrorOf("/cert/ncredtotal", 200,
+            new { code = 9015, description = "SECCION 3.5", codeError = "REF-003" },
+            client => client.CreditNoteTotalAsync("X", "2026-12-20 10:00:00"));
+
+        Assert.Equal("REF-003", error.CodeError);
+    }
+}
+
 public class FindByInternalReferenceTests
 {
     [Fact]

@@ -390,7 +390,7 @@ public sealed class DigifactClient : IDisposable
              "Contacta a soporte@digifact.com.gt."),
             (new[] { "FRASES" },
              "Este tipo de DTE no permite las frases indicadas. Para FESP no incluyas TipoFrase/Escenario."),
-            (new[] { "FECHAEMISION", "FECHA" },
+            (new[] { "FECHAEMISION", "FORMATO DE FECHA" },
              "Verifica el formato de fecha: 'YYYY-MM-DD HH:MM:SS' para cancelaciones, " +
              "o 'YYYY-MM-DDTHH:MM:SS-06:00' para IssuedDateTime."),
         };
@@ -702,7 +702,7 @@ public sealed class DigifactClient : IDisposable
         string authNumber, string issueDateTime,
         string reason = "Nota de crédito total", string reference = "",
         CancellationToken ct = default) =>
-        await PostAsync("/cert/ncredtotal", new JsonObject
+        CheckResponse(await PostAsync("/cert/ncredtotal", new JsonObject
         {
             ["Staxid"]            = _taxid,
             ["Authnumber"]        = authNumber,
@@ -711,7 +711,7 @@ public sealed class DigifactClient : IDisposable
             ["ReferenciaInterna"] = reference,
             ["Formatos"]          = "xml|html|pdf",
             ["Username"]          = _username,
-        }, ct: ct);
+        }, ct: ct));
 
     // ── Query methods ──────────────────────────────────────────────────────────
 

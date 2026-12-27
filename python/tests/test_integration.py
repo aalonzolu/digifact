@@ -715,7 +715,7 @@ class TestRECI(unittest.TestCase):
 
 @unittest.skipIf(SKIP, SKIP_REASON)
 class TestCancelAndNcredTotal(unittest.TestCase):
-    """Cancel and ncredtotal against a single fresh FACT CF."""
+    """Cancel a FACT CF and credit a FACT to a NIT (Digifact rejects ncredtotal for CF)."""
 
     _fact_cf = None
 
@@ -731,15 +731,14 @@ class TestCancelAndNcredTotal(unittest.TestCase):
             cls._skip_reason = f"FACT CF failed: {exc}"
 
     def test_ncredtotal(self):
-        if not self._fact_cf:
-            self.skipTest(getattr(self, "_skip_reason", "FACT CF not available"))
+        fact = _client().invoice("77454820", [{"description": "Factura para acreditar", "qty": 1, "price": 50.00}])
         result = _client().credit_note_total(
-            self._fact_cf.auth_number,
-            self._fact_cf.issue_datetime,
+            fact.auth_number,
+            fact.issue_datetime,
             reason="Nota de crédito total de prueba",
         )
-        self.assertIsInstance(result, dict)
-        print(f"\n  ncredtotal: {result.get('authNumber') or result.get('code')}")
+        self.assertTrue(result["authNumber"])
+        print(f"\n  ncredtotal: {result['authNumber']}")
 
     def test_cancel(self):
         if not self._fact_cf:

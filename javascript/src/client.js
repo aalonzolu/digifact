@@ -684,7 +684,7 @@ export class DigifactClient {
    * @returns {Promise<object>}
    */
   async creditNoteTotal(authNumber, issueDateTime, reason = 'Nota de crédito total', reference = '') {
-    return this._send('POST', '/cert/ncredtotal', {
+    const data = await this._send('POST', '/cert/ncredtotal', {
       body: {
         Staxid: this.taxid,
         Authnumber: authNumber,
@@ -695,6 +695,7 @@ export class DigifactClient {
         Username: this.username,
       },
     });
+    return this._checkResponse(data);
   }
 
   /**

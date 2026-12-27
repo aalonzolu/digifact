@@ -730,8 +730,15 @@ class IntegrationTest extends TestCase
 
         $issueDateTime = $fact->issueDateTime;
 
-        $ncredResult = $client->creditNoteTotal($fact->authNumber, $issueDateTime, 'Nota de crédito total de prueba');
-        $this->assertIsArray($ncredResult);
+        $factToCredit = $client->invoice('77454820', [
+            ['description' => 'Factura para acreditar', 'qty' => 1, 'price' => 50.00],
+        ]);
+        $ncredResult = $client->creditNoteTotal(
+            $factToCredit->authNumber,
+            $factToCredit->issueDateTime,
+            'Nota de crédito total de prueba'
+        );
+        $this->assertNotEmpty($ncredResult['authNumber']);
 
         try {
             $cancelResult = $client->cancel($fact->authNumber, 'CF', $issueDateTime, 'Anulación de prueba automática');

@@ -225,6 +225,79 @@ class ResilienceTest extends TestCase
         $this->assertInstanceOf(DigifactDuplicateReferenceException::class, $error);
     }
 
+    private const TOO_OLD = [
+        'code'              => 3000,
+        'description'       => '[3022] - FEL_INF300',
+        'codeError'         => 'FEC-001',
+        'messageGlobal'     => 'La fecha de emisión supera el plazo permitido para certificar.',
+        'descriptionGlobal' => '[FEC-001][FEL_INF300] FEL_INF300',
+    ];
+
+    private function errorOf(string $path, array $reply, callable $call): DigifactApiException
+    {
+        try {
+            $call($this->aClient((new FakeTransport())->on('POST', $path, $reply)));
+        } catch (DigifactApiException $error) {
+            return $error;
+        }
+        $this->fail('Expected a DigifactApiException');
+    }
+
+    private function certifyError(array $body): DigifactApiException
+    {
+        return $this->errorOf(self::CERTIFY, self::response(200, $body), fn($client) => $client->invoice('CF', self::ITEMS));
+    }
+
+    public function testCertificationErrorExposesTheGlobalFields(): void
+    {
+        $error = $this->certifyError(self::TOO_OLD);
+
+        $this->assertSame('FEC-001', $error->getCodeError());
+        $this->assertSame(self::TOO_OLD['messageGlobal'], $error->getMessageGlobal());
+        $this->assertSame(self::TOO_OLD['descriptionGlobal'], $error->getDescriptionGlobal());
+        $this->assertStringContainsString('[FEC-001] ' . self::TOO_OLD['messageGlobal'], $error->getMessage());
+        $this->assertFalse($error->isRetryable());
+    }
+
+    public function testTransientGlobalCodeIsRetryable(): void
+    {
+        $this->assertTrue($this->certifyError(['code' => 3000, 'codeError' => 'GOV-001'])->isRetryable());
+    }
+
+    public function testErrorWithoutGlobalFields(): void
+    {
+        $error = $this->certifyError(['code' => 400, 'description' => 'No coincide con el esquema']);
+
+        $this->assertNull($error->getCodeError());
+        $this->assertNull($error->getMessageGlobal());
+    }
+
+    public function testCancellationAnswersTheGlobalFieldsCapitalized(): void
+    {
+        $body = ['Codigo' => 3085, 'CodeError' => 'INT-003', 'MessageGlobal' => 'Recurso no disponible.'];
+
+        $error = $this->errorOf(
+            '/CancelFelGT',
+            self::response(400, $body),
+            fn($client) => $client->cancel('X', 'CF', '2026-12-20 10:00:00')
+        );
+
+        $this->assertSame('INT-003', $error->getCodeError());
+        $this->assertStringContainsString('Recurso no disponible.', $error->getMessage());
+        $this->assertFalse($error->isRetryable());
+    }
+
+    public function testRejectedTotalCreditNoteIsAnError(): void
+    {
+        $error = $this->errorOf(
+            '/cert/ncredtotal',
+            self::response(200, ['code' => 9015, 'description' => 'SECCION 3.5', 'codeError' => 'REF-003']),
+            fn($client) => $client->creditNoteTotal('X', '2026-12-20 10:00:00')
+        );
+
+        $this->assertSame('REF-003', $error->getCodeError());
+    }
+
     public function testGlobalErrorCodeBus003IsADuplicate(): void
     {
         $error = $this->certifyAnswering(['code' => 0, 'codeError' => 'BUS-003', 'description' => 'Rechazado']);

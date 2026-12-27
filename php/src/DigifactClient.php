@@ -491,7 +491,7 @@ class DigifactClient
                 'hint' => 'Este tipo de DTE no permite las frases indicadas. Para FESP no incluyas TipoFrase/Escenario.',
             ],
             [
-                'keys' => ['FechaEmision', 'FECHA'],
+                'keys' => ['FechaEmision', 'FORMATO DE FECHA'],
                 'hint' => "Verifica el formato de fecha: 'YYYY-MM-DD HH:MM:SS' para cancelaciones, "
                     . "o 'YYYY-MM-DDTHH:MM:SS-06:00' para IssuedDateTime.",
             ],
@@ -822,7 +822,7 @@ class DigifactClient
      */
     public function creditNoteTotal(string $authNumber, string $issueDateTime, string $reason = 'Nota de crédito total', string $reference = ''): array
     {
-        return $this->post('/cert/ncredtotal', [
+        $data = $this->post('/cert/ncredtotal', [
             'Staxid'             => $this->taxid,
             'Authnumber'         => $authNumber,
             'FechaEmision'       => $issueDateTime,
@@ -831,6 +831,7 @@ class DigifactClient
             'Formatos'           => 'xml|html|pdf',
             'Username'           => $this->username,
         ]);
+        return $this->checkResponse($data);
     }
 
     /**

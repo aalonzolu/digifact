@@ -1,9 +1,23 @@
 """Exceptions for the Digifact FEL SDK."""
 from __future__ import annotations
 
+# INT-003 is left out although Digifact's catalogue calls it retryable: it also answers "document not found".
+RETRYABLE_CODE_ERRORS = frozenset({"INT-001", "INT-002", "INT-004", "GOV-001", "GOV-002"})
+
+
+def _global_field(raw: dict, name: str) -> str | None:
+    """Certification answers ``codeError``; cancellation answers ``CodeError``."""
+    if not isinstance(raw, dict):
+        return None
+    return raw.get(name) or raw.get(name[0].upper() + name[1:]) or None
+
 
 class DigifactError(Exception):
-    """Base exception for all Digifact SDK errors."""
+    """Base exception for all Digifact SDK errors.
+
+    ``code_error`` (e.g. ``"FEC-001"``), ``message_global`` and ``description_global``
+    come from Digifact's global error catalogue; they are ``None`` when the API omits them.
+    """
 
     def __init__(
         self,
@@ -13,10 +27,15 @@ class DigifactError(Exception):
         *,
         retryable: bool = False,
     ) -> None:
-        super().__init__(message)
         self.code = code
         self.raw = raw or {}
-        self.retryable = retryable
+        self.code_error = _global_field(self.raw, "codeError")
+        self.message_global = _global_field(self.raw, "messageGlobal")
+        self.description_global = _global_field(self.raw, "descriptionGlobal")
+        self.retryable = retryable or self.code_error in RETRYABLE_CODE_ERRORS
+        if self.code_error:
+            message = f"{message}\n\n[{self.code_error}] {self.message_global or ''}".rstrip()
+        super().__init__(message)
 
     def __repr__(self) -> str:
         return f"DigifactError(message={str(self)!r}, code={self.code!r})"
@@ -77,7 +96,7 @@ _HINTS: list[tuple[list[str], str]] = [
         "TipoFrase/Escenario en la sección Seller.",
     ),
     (
-        ["FechaEmision", "fecha"],
+        ["FechaEmision", "formato de fecha"],
         "Verifica el formato de fecha: debe ser 'YYYY-MM-DD HH:MM:SS' para cancelaciones y "
         "ncredtotal, o 'YYYY-MM-DDTHH:MM:SS-06:00' para IssuedDateTime.",
     ),

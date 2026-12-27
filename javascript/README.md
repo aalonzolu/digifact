@@ -276,7 +276,7 @@ Todos los métodos son **asíncronos**. Los de emisión devuelven `DteResult` co
 | `fuelInvoice()` | `fuelInvoice(buyer, items, opts = {})` | FACT con complemento combustible (IVA + PETROLEO). `opts.frases`. Las frases de subsidio 9/18 y 9/19 nunca se envían solas; pásalas en `opts.frases`. Ver [subsidio combustible](#subsidio-combustible--frases-explícitas). |
 | `creditNote()` | `creditNote(buyer, items, origin, reason, opts = {})` | Nota de crédito (NCRE). |
 | `debitNote()` | `debitNote(buyer, items, origin, reason, opts = {})` | Nota de débito (NDEB). |
-| `creditNoteTotal()` | `creditNoteTotal(authNumber, issueDateTime, reason = '...', reference = '')` | Nota de crédito total. Devuelve `object`. |
+| `creditNoteTotal()` | `creditNoteTotal(authNumber, issueDateTime, reason = '...', reference = '')` | Nota de crédito total. No admite facturas a `CF`. Devuelve `object`. |
 | `cancel()` | `cancel(authNumber, receiverId, issueDateTime, reason = 'Anulación')` | Anula un DTE. Devuelve `object`. |
 | `lookupNit()` | `lookupNit(nit)` | Consulta SAT. Devuelve `{ nit, name, address, city, district, state }`. |
 | `lookupCui()` | `lookupCui(cui)` | Consulta SAT por CUI (DPI). Devuelve `{ cui, name, status }`. El nombre viene como `"APELLIDOS, NOMBRES"`, tal como lo registra SAT. |
@@ -314,8 +314,8 @@ try {
 - Sin `internal_reference` el payload no cambia: se envía la referencia fija de siempre con `NO_VALIDAR`.
 - NCRE, NDEB, FCAM, FESP y CCA reciben una ADENDA mínima con la referencia, junto a su complemento.
 - `issuedOn` acepta `'YYYY-MM-DD'` o un `Date`; el `Date` se lee como día en hora de Guatemala (UTC-6).
-- `SHARED_GETDTEINFO_BY_INTERNALID` y el error `9022` no están en la documentación de Digifact para
-  Guatemala, pero se verificaron en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
+- `SHARED_GETDTEINFO_BY_INTERNALID` no está en la documentación de Digifact para
+  Guatemala, pero se verificó en el ambiente de pruebas el 3 de noviembre de 2026: el duplicado llega con
   `code` 3000 y `[9022]` en la descripción, y la consulta encuentra el DTE sin prefijo en `DATA2`.
 
 ## Token y reintentos
@@ -365,6 +365,29 @@ try {
   }
 }
 ```
+
+### Código de error global
+
+Digifact clasifica sus errores en un [catálogo global](https://documentacion.digifact.com/gt/guias/catalogo-errores-globales). Usa `e.codeError` para decidir qué hacer: en certificación,
+`e.code` suele ser `3000` sin importar la causa.
+
+| | Contenido |
+|---|---|
+| `e.codeError` | Código del catálogo, p. ej. `FEC-001`. |
+| `e.messageGlobal` | Mensaje legible. El SDK también lo agrega al final del mensaje de la excepción. |
+| `e.descriptionGlobal` | Detalle con el código original de SAT o Digifact, p. ej. `[FEC-001][FEL_INF300] …`. |
+
+Son nulos cuando la API no los envía (p. ej. si el NUC no cumple el esquema). `e.retryable` también es verdadero para los
+códigos transitorios `INT-001`, `INT-002`, `INT-004`, `GOV-001` y `GOV-002`. `INT-003` queda fuera, aunque el catálogo lo
+marca como reintentable, porque Digifact también lo usa cuando el DTE no existe. Con `DIS-001` el DTE **sí** se certificó y
+sólo falló su envío: no lo emitas de nuevo.
+
+## Asistentes de IA
+
+- [llms.txt](https://raw.githubusercontent.com/aalonzolu/digifact/main/llms.txt): resumen de los SDKs para darle como contexto a
+  un asistente.
+- Servidor MCP de Digifact con la documentación de la API:
+  [cómo conectarlo](https://github.com/aalonzolu/digifact#asistentes-de-ia).
 
 ## Ejecutar las pruebas
 

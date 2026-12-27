@@ -675,6 +675,69 @@ describe('Unit: token renewal', () => {
   });
 });
 
+describe('Unit: global error catalogue', () => {
+  const ITEMS = [{ description: 'Servicio', qty: 1, price: 100 }];
+  const TOO_OLD = {
+    code: 3000,
+    description: '[3022] - FEL_INF300',
+    codeError: 'FEC-001',
+    messageGlobal: 'La fecha de emisión supera el plazo permitido para certificar.',
+    descriptionGlobal: '[FEC-001][FEL_INF300] FEL_INF300',
+  };
+
+  const errorOf = async (path, reply, call) => {
+    fakeDigifact().on('POST', path, reply);
+    try {
+      await call(aClient());
+    } catch (error) {
+      assert.ok(error instanceof DigifactApiError);
+      return error;
+    }
+    return assert.fail('expected a DigifactApiError');
+  };
+  const certifyError = (body) =>
+    errorOf('/v2/transform/nuc_json', [200, body], (client) => client.invoice('CF', ITEMS));
+
+  test('certification error exposes the global fields', async () => {
+    const error = await certifyError(TOO_OLD);
+
+    assert.equal(error.codeError, 'FEC-001');
+    assert.equal(error.messageGlobal, TOO_OLD.messageGlobal);
+    assert.equal(error.descriptionGlobal, TOO_OLD.descriptionGlobal);
+    assert.ok(error.message.includes(`[FEC-001] ${TOO_OLD.messageGlobal}`));
+    assert.equal(error.retryable, false);
+  });
+
+  test('transient global code is retryable', async () => {
+    assert.equal((await certifyError({ code: 3000, codeError: 'GOV-001' })).retryable, true);
+  });
+
+  test('error without global fields', async () => {
+    const error = await certifyError({ code: 400, description: 'No coincide con el esquema' });
+
+    assert.equal(error.codeError, null);
+    assert.equal(error.messageGlobal, null);
+  });
+
+  test('cancellation answers the global fields capitalized', async () => {
+    const body = { Codigo: 3085, CodeError: 'INT-003', MessageGlobal: 'Recurso no disponible.' };
+
+    const error = await errorOf('/CancelFelGT', [400, body], (client) => client.cancel('X', 'CF', '2026-12-20 10:00:00'));
+
+    assert.equal(error.codeError, 'INT-003');
+    assert.ok(error.message.includes('Recurso no disponible.'));
+    assert.equal(error.retryable, false);
+  });
+
+  test('rejected total credit note is an error', async () => {
+    const body = { code: 9015, description: 'SECCION 3.5', codeError: 'REF-003' };
+
+    const error = await errorOf('/cert/ncredtotal', [200, body], (client) => client.creditNoteTotal('X', '2026-12-20 10:00:00'));
+
+    assert.equal(error.codeError, 'REF-003');
+  });
+});
+
 describe('Unit: error classification', () => {
   afterEach(() => { globalThis.fetch = realFetch; });
 
@@ -915,12 +978,15 @@ if (SKIP) {
     test('cancel and ncredtotal a FACT CF', async (t) => {
       if (!factForCancel) return;
 
+      const factToCredit = await CLIENT.invoice('77454820', [
+        { description: 'Factura para acreditar', qty: 1, price: 50 },
+      ]);
       const ncred = await CLIENT.creditNoteTotal(
-        factForCancel.authNumber,
-        factForCancel.issueDateTime,
+        factToCredit.authNumber,
+        factToCredit.issueDateTime,
         'Nota de crédito total de prueba'
       );
-      assert.ok(typeof ncred === 'object');
+      assert.ok(ncred.authNumber);
 
       let cancel;
       try {

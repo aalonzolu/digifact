@@ -212,6 +212,62 @@ class TestErrorClassificationUnit(unittest.TestCase):
                 self.assertFalse(self.certify_with_status(status).retryable)
 
 
+class TestGlobalErrorUnit(unittest.TestCase):
+    TOO_OLD = {
+        "code": 3000,
+        "description": "[3022] - FEL_INF300",
+        "codeError": "FEC-001",
+        "messageGlobal": "La fecha de emisión supera el plazo permitido para certificar.",
+        "descriptionGlobal": "[FEC-001][FEL_INF300] FEL_INF300",
+    }
+
+    def error_of(self, path: str, reply: requests.Response, call) -> DigifactApiError:
+        with self.assertRaises(DigifactApiError) as raised:
+            call(a_client(FakeSession().on("post", path, reply)))
+        return raised.exception
+
+    def certify_error(self, body: dict) -> DigifactApiError:
+        return self.error_of("/v2/transform/nuc_json", response(200, body), lambda client: client.invoice("CF", ITEMS))
+
+    def test_certification_error_exposes_the_global_fields(self):
+        error = self.certify_error(self.TOO_OLD)
+
+        self.assertEqual(error.code_error, "FEC-001")
+        self.assertEqual(error.message_global, self.TOO_OLD["messageGlobal"])
+        self.assertEqual(error.description_global, self.TOO_OLD["descriptionGlobal"])
+        self.assertIn(f"[FEC-001] {self.TOO_OLD['messageGlobal']}", str(error))
+        self.assertFalse(error.retryable)
+
+    def test_transient_global_code_is_retryable(self):
+        self.assertTrue(self.certify_error({"code": 3000, "codeError": "GOV-001"}).retryable)
+
+    def test_error_without_global_fields(self):
+        error = self.certify_error({"code": 400, "description": "No coincide con el esquema"})
+
+        self.assertIsNone(error.code_error)
+        self.assertIsNone(error.message_global)
+
+    def test_cancellation_answers_the_global_fields_capitalized(self):
+        body = {"Codigo": 3085, "CodeError": "INT-003", "MessageGlobal": "Recurso no disponible."}
+
+        error = self.error_of(
+            "/CancelFelGT", response(400, body), lambda client: client.cancel("X", "CF", "2026-12-20 10:00:00")
+        )
+
+        self.assertEqual(error.code_error, "INT-003")
+        self.assertIn("Recurso no disponible.", str(error))
+        self.assertFalse(error.retryable)
+
+    def test_rejected_total_credit_note_is_an_error(self):
+        body = {"code": 9015, "description": "SECCION 3.5", "codeError": "REF-003"}
+
+        error = self.error_of(
+            "/cert/ncredtotal", response(200, body), lambda client: client.credit_note_total("X", "2026-12-20 10:00:00")
+        )
+
+        self.assertEqual(error.code_error, "REF-003")
+
+
 class TestFindByInternalReferenceUnit(unittest.TestCase):
     def test_queries_shared_by_internal_reference_and_day(self):
         rows = [{"GUID": "CCCCDDDD-1111-2222-3333-444455556666", "SERIE": "CCCCDDDD", "NUMERO": "123"}]

@@ -881,7 +881,7 @@ class DigifactClient:
             },
         )
         _raise_for_status(resp, "NcredTotal")
-        return resp.json()
+        return _check_response(resp.json())
 
     # ── Query methods ─────────────────────────────────────────────────────────
 
